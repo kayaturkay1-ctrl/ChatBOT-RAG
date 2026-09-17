@@ -204,11 +204,32 @@ $('#apple-model-controls').addEventListener('change',()=>$('.apple-topbar-model'
 $('.mesaj-kutusu textarea').addEventListener('input',e=>{e.target.style.height='auto';e.target.style.height=Math.min(160,e.target.scrollHeight)+'px';});
 const upload=async(file,kind)=>{
  if(uploading||pendingSend||latest?.busy)return error('Mevcut işlemin tamamlanmasını bekleyin.');uploading=true;const upload_id=uid();
- try{if(file.size>20*1024*1024)throw new Error('Dosya en fazla 20 MB olabilir.');await command('upload_begin',{upload_id,name:file.name,size:file.size,kind});
- const step=512*1024;for(let offset=0;offset<file.size;offset+=step){const bytes=new Uint8Array(await file.slice(offset,offset+step).arrayBuffer());let raw='';for(let i=0;i<bytes.length;i+=8192)raw+=String.fromCharCode(...bytes.subarray(i,i+8192));await command('upload_chunk',{upload_id,offset,chunk:btoa(raw)});}
- // [D44] Yükleme ACK'si PDF'nin başarıyla işlendiği anlamına gelmez; kartı başarılı belge reset'i açar.
- await command('upload_finish',{upload_id});}
- catch(e){await command('upload_abort',{upload_id}).catch(()=>{});if(kind==='photo')field('#apple-photo-state',{id:uid(),name:file.name,ready:false,error:e.message},'apple-photo-update');else field('#apple-document-state',{phase:'error',ingestion:{id:upload_id,name:file.name,stage:'error'}},'apple-document-update');error(e.message);}
+ const uploadProgress=(stage,done=0,message='')=>{if(kind!=='pdf')return;dispatchEvent(new CustomEvent('apple-upload-progress',{detail:{id:upload_id,name:file.name,stage,done,total:file.size,message}}));};
+ try{
+  if(file.size>20*1024*1024)throw new Error('Dosya en fazla 20 MB olabilir.');
+  uploadProgress('uploading',0,'Sunucuya yükleniyor · %0');
+  await command('upload_begin',{upload_id,name:file.name,size:file.size,kind});
+  // Cloud/WAN: daha büyük parça = daha az Streamlit command/ACK round-trip.
+  // 2 MiB raw veri base64 sonrası backend'in 3 MiB güvenli sınırının altında kalır.
+  const step=2*1024*1024;
+  for(let offset=0;offset<file.size;offset+=step){
+   const bytes=new Uint8Array(await file.slice(offset,offset+step).arrayBuffer());let raw='';
+   for(let i=0;i<bytes.length;i+=8192)raw+=String.fromCharCode(...bytes.subarray(i,i+8192));
+   await command('upload_chunk',{upload_id,offset,chunk:btoa(raw)});
+   const sent=Math.min(file.size,offset+bytes.length),pct=Math.round(sent/file.size*100);
+   uploadProgress('uploading',sent,`Sunucuya yükleniyor · %${pct}`);
+  }
+  // Bu nokta yalnız tüm chunk ACK'leri alındığında çalışır. PDF işleme bundan sonra
+  // arka planda başlar ve server ingestion state'i kartı devralır.
+  uploadProgress('received',file.size,'PDF sunucuya ulaştı · işleme hazırlanıyor');
+  await command('upload_finish',{upload_id});
+ }
+ catch(e){
+  await command('upload_abort',{upload_id}).catch(()=>{});
+  if(kind==='photo')field('#apple-photo-state',{id:uid(),name:file.name,ready:false,error:e.message},'apple-photo-update');
+  else{uploadProgress('error',0,e.message||'Yükleme başarısız');field('#apple-document-state',{phase:'error',ingestion:{id:upload_id,name:file.name,stage:'error',message:e.message||'Yükleme başarısız'}},'apple-document-update');}
+  error(e.message);
+ }
  finally{uploading=false;$(kind==='pdf'?'#apple-pdf-upload input':'#apple-photo-upload input').value='';}
 };
 $('#apple-pdf-upload input').addEventListener('change',e=>{if(e.target.files[0])upload(e.target.files[0],'pdf');});
@@ -6463,8 +6484,11 @@ button.gonder-butonu {
                 ingestionCard.dataset.reducedMotion=String(reducedMotion.matches);
                 const doc=ingestion.document;
                 putText($('strong',ingestionCard),doc?.name || ingestion.name || $('strong',ingestionCard).textContent || 'PDF');
-                putText($('small',ingestionCard),doc?.pages ? `${doc.pages} sayfa` : 'Sayfa bilgisi bekleniyor');
-                putText($('.ai-ingestion-copy span',ingestionCard),ingestion.message || ({received:'PDF alındı',extracting:'Metin çıkarılıyor',mapping:'Kaynak haritası oluşturuluyor',ready:'Hazır',error:'Belge işlenemedi'})[ingestion.stage] || 'Belge hazırlanıyor');
+                const uploadingStage=ingestion.stage==='uploading';
+                const uploadPct=uploadingStage && ingestion.total ? Math.max(0,Math.min(100,Math.round((Number(ingestion.done)||0)/Number(ingestion.total)*100))) : null;
+                putText($('small',ingestionCard),uploadingStage ? `Yükleme %${uploadPct ?? 0}` : (doc?.pages ? `${doc.pages} sayfa` : (ingestion.stage==='received' ? 'Yükleme tamamlandı' : 'Sayfa bilgisi bekleniyor')));
+                putText($('.ai-ingestion-copy span',ingestionCard),ingestion.message || ({uploading:'Sunucuya yükleniyor',received:'PDF sunucuya ulaştı',extracting:'Metin çıkarılıyor',mapping:'Kaynak haritası oluşturuluyor',saving:'Kaydediliyor',ready:'Hazır',error:'Belge işlenemedi'})[ingestion.stage] || 'Belge hazırlanıyor');
+                if(uploadingStage || ingestion.stage==='received') {const status=$('#apple-update-status textarea');if(status)status.value=ingestion.message || (uploadingStage?'Sunucuya yükleniyor…':'PDF sunucuya ulaştı; işleme hazırlanıyor…');}
                 const pages=$('.ai-ingestion-pages',ingestionCard);
                 if(doc && pages.dataset.documentId!==doc.id) {
                     pages.dataset.documentId=doc.id;
@@ -6476,9 +6500,9 @@ button.gonder-butonu {
                     ingestionTimer=setTimeout(()=>{if(id!==ingestionId)return;const badge=$('.apple-topbar-pdf');liquidMorph(ingestionCard,badge,{duration:520,identity:{element:badge,text:$('strong',ingestionCard).textContent}});ingestionCard.hidden=true;},650);
                 } else if(ingestion.stage==='error') ingestionTimer=setTimeout(()=>{ingestionCard.hidden=true;},4500);
             };
-            document.addEventListener('change',event=>{
-                if(event.target.matches?.('.apple-upload input[type="file"]') && event.target.files?.[0])showIngestion({id:'local-'+Date.now(),name:event.target.files[0].name,stage:'received'});
-            },true);
+            // Gerçek upload ilerlemesi bridge.js tarafından yayınlanır. Dosya seçimini
+            // yanlışlıkla "PDF alındı" diye göstermeyiz; server'a giden byte'lar izlenir.
+            addEventListener('apple-upload-progress',event=>showIngestion(event.detail));
             document.addEventListener('dragover',event=>{
                 if(event.target.closest?.('#apple-composer') && event.dataTransfer?.types.includes('Files'))event.preventDefault();
             });

@@ -3925,6 +3925,11 @@ class SharedKnowledgeBase:
                 job()
             success = True
         except Exception as exc:
+            # Cloud loglarında gerçek ingestion hatası görülebilsin; kullanıcıya
+            # gösterilen güvenli hata davranışı değişmez.
+            if not self.ingest_cancel.is_set():
+                import traceback
+                traceback.print_exc()
             cancelled = self.ingest_cancel.is_set()
             message = "PDF işlemi iptal edildi. Önceki ortak belge korundu." if cancelled else str(exc)
             with self.lock:
@@ -4118,7 +4123,13 @@ class SharedKnowledgeBase:
 
             candidate = ns["ui_pdf_register"](str(target))
             ns["model"] = E5
-            self._activate(ns, str(target), candidate, kind, save_global=save_global, save_default=(kind == "default"))
+            # Community Cloud gibi ephemeral dosya sistemlerinde kullanıcı yüklediği
+            # indeksin ZIP kopyasını yazmak zorunlu değildir ve peak RAM/disk I/O'yu
+            # artırır. Varsayılan davranış geriye uyumludur (1 = kaydet). Yalnız
+            # uploaded PDF için kapatılabilir; default PDF cache davranışı değişmez.
+            persist_uploaded = str(os.getenv("PERSIST_UPLOADED_INDEX", "1")).strip().lower() not in {"0", "false", "no", "off"}
+            effective_save_global = bool(save_global and (kind != "uploaded" or persist_uploaded))
+            self._activate(ns, str(target), candidate, kind, save_global=effective_save_global, save_default=(kind == "default"))
             activated = True
         finally:
             if not activated:
@@ -4465,7 +4476,10 @@ class Session:
             encoded = command.get("chunk", "")
             if not item:
                 raise ValueError("Yükleme oturumu bulunamadı.")
-            if not isinstance(encoded, str) or len(encoded) > 900000:
+            # Cloud/WAN yüklemelerinde 512 KiB parçalar gereksiz fazla ACK/rerun
+            # üretiyordu. Frontend artık 2 MiB raw parça gönderir; base64 yaklaşık
+            # %33 büyüdüğü için 3 MiB encoded sınır güvenli pay bırakır.
+            if not isinstance(encoded, str) or len(encoded) > 3 * 1024 * 1024:
                 raise ValueError("Dosya parçası çok büyük.")
             data = base64.b64decode(encoded, validate=True)
             if int(command.get("offset", -1)) != item["offset"] or item["offset"] + len(data) > item["size"]:
