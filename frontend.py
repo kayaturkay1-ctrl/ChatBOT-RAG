@@ -328,7 +328,7 @@ post('streamlit:componentReady',{apiVersion:1});height();
 """,
 'streamlit.css': """/* Streamlit bağlantı yerleşimi; asıl tasarım ve animasyonlar style.css'te korunur. */
 .transport-field{display:none!important}html,body{overflow:hidden}.research-app{height:100dvh!important;min-height:0!important;overflow:hidden!important}.apple-main-row{flex:1 1 auto;min-height:0!important;display:flex}.apple-chat-column{flex:1 1 0;width:0;min-height:0}.apple-chat-column #apple-chat{flex:1 1 0;min-height:0;overflow:hidden}.apple-chat-column #apple-composer{flex-shrink:0}#apple-inspector-panel{flex-shrink:0;width:31%;overflow:auto}#apple-mode-controls,#apple-model-controls,#apple-detail-controls{display:none!important}#apple-pdf-upload{min-height:180px}.file-preview[hidden]{display:none}.apple-switch>label{display:flex;align-items:center;gap:8px}.apple-switch>p{font-size:12px;color:var(--apple-tertiary);margin:0}#apple-chat .message-row[data-role="user"]{align-items:flex-end}#apple-chat .message-content{overflow-wrap:anywhere}#apple-chat .message-content img{max-width:100%}#apple-chat .bot-row{position:relative}#apple-chat .message-content table{display:block;max-width:100%;overflow:auto}.ai-sources-footer{flex:none}#apple-composer .mesaj-kutusu textarea{outline:none}.bridge-error{position:fixed;bottom:130px;left:50%;transform:translateX(-50%);background:var(--material-panel);padding:12px 18px;max-width:90%;border-radius:16px;z-index:20000;box-shadow:var(--material-panel-shadow);font-size:13px}.bridge-error[hidden]{display:none}#apple-chat:has(.placeholder-content) .bubble-wrap{display:flex;align-items:stretch}.placeholder-content .apple-empty-state{margin:auto}#apple-composer .gonder-butonu,#apple-stop{font-size:0!important}
-@media(max-width:900px){.apple-main-row{gap:0!important}.apple-chat-column{width:100%}.bubble-wrap{padding:10px 12px}#apple-inspector-panel{display:none!important}.research-app .apple-phone-header{flex-shrink:0}#apple-chat .message-row{padding:10px 0}}
+@media (max-width:900px) and (hover:none) and (pointer:coarse){.apple-main-row{gap:0!important}.apple-chat-column{width:100%}.bubble-wrap{padding:10px 12px}#apple-inspector-panel{display:none!important}.research-app .apple-phone-header{flex-shrink:0}#apple-chat .message-row{padding:10px 0}}
 /* Gradio'nun satır yönü ve dosya önizleme kabuğu yerine native DOM karşılıkları. */
 #apple-chat .user-row{flex-direction:row!important}
 #apple-pdf-upload.apple-has-file .upload-drop{display:none}
@@ -5128,7 +5128,7 @@ button.gonder-butonu {
     }
 }
 
-@media (max-width:900px) {
+@media (max-width:900px) and (hover:none) and (pointer:coarse) {
 
     /* Uygulama ve yerleşim */
 
@@ -5454,7 +5454,7 @@ button.gonder-butonu {
     }
 }
 
-@media (min-width:901px) {
+@media (min-width:901px), (hover:hover) and (pointer:fine) {
 
     /* Uygulama ve yerleşim */
 
@@ -8296,7 +8296,7 @@ button.gonder-butonu {
             container.classList.add('apple-inspector-collapsed');
 
             // Mobil görünüm ekran genişliğine göre otomatik seçilir.
-            const mobileLayout = window.matchMedia('(max-width: 900px)');
+            const mobileLayout = window.matchMedia('(max-width: 900px) and (hover: none) and (pointer: coarse)');
             const updateMobileViewport = () => {
                 if (!mobileLayout.matches) return;
                 const viewport = window.visualViewport;
