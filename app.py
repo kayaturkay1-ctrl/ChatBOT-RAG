@@ -11,7 +11,7 @@ from frontend import component_directory
 ROOT = Path(__file__).resolve().parent
 # Üç dosya birlikte güncellenmelidir: yeni runtime fark protokolü eski JS ile karıştırılmamalı.
 # Şema anahtarı, hot-reload sırasında eski Session/component nesnesinin tekrar kullanılmasını önler.
-SESSION_SCHEMA_VERSION = "2026-09-17-streamlit-native-pdf-v17"
+SESSION_SCHEMA_VERSION = "2026-09-17-streamlit-native-pdf-v19"
 
 
 @st.cache_resource
@@ -93,61 +93,62 @@ def _cancel_native_pdf():
 
 @st.fragment(run_every=0.5, key="native-pdf")
 def native_pdf_controls():
-    """Native Streamlit PDF control surface. No dialog and no full-app rerun."""
+    """Tek PDF upload yüzeyi: yalnız Streamlit native widget'ları."""
     session = st.session_state.research_session
     shared = session.knowledge.snapshot_for(session)
     ingestion = shared.get("ingestion") or {}
     busy = shared.get("busy") == "upload"
     ready = bool(shared.get("storage_ready"))
-    label = "PDF · İşleniyor" if busy else "PDF"
+    label = "PDF · İşleniyor" if busy else "PDF yükle"
 
-    with st.popover(
-        label,
-        icon=":material/upload_file:",
-        key="native_pdf_popover",
-        on_change="ignore",
-        help="Ortak PDF'yi yükle veya değiştir",
-    ):
-        st.file_uploader(
-            "PDF dosyasını seçin veya buraya sürükleyin",
-            type=["pdf"],
-            accept_multiple_files=False,
-            key=NATIVE_PDF_KEY,
-            max_upload_size=20,
-            disabled=(busy or not ready),
-            on_change=_native_pdf_file_changed,
-            width="stretch",
-        )
+    with st.container(key="native_pdf_surface"):
+        with st.popover(
+            label,
+            icon=":material/upload_file:",
+            key="native_pdf_popover",
+            on_change="ignore",
+            help="Ortak PDF'yi yükle veya değiştir",
+        ):
+            st.file_uploader(
+                "PDF dosyasını seçin veya buraya sürükleyin",
+                type=["pdf"],
+                accept_multiple_files=False,
+                key=NATIVE_PDF_KEY,
+                max_upload_size=20,
+                disabled=(busy or not ready),
+                on_change=_native_pdf_file_changed,
+                width="stretch",
+            )
 
-        error = st.session_state.get("_native_pdf_error", "")
-        if error:
-            st.error(error)
+            error = st.session_state.get("_native_pdf_error", "")
+            if error:
+                st.error(error)
 
-        if not ready and not busy:
-            st.info("Ortak PDF indeksi hazırlanıyor. Yükleme, indeks hazır olduğunda açılacak.")
-        elif busy:
-            message = str(ingestion.get("message") or shared.get("status") or "PDF hazırlanıyor…")
-            done = int(ingestion.get("done", 0) or 0)
-            total = int(ingestion.get("total", 0) or 0)
-            if total > 0:
-                st.progress(min(1.0, max(0.0, done / total)), text=message)
+            if not ready and not busy:
+                st.info("Ortak PDF indeksi hazırlanıyor. Yükleme, indeks hazır olduğunda açılacak.")
+            elif busy:
+                message = str(ingestion.get("message") or shared.get("status") or "PDF hazırlanıyor…")
+                done = int(ingestion.get("done", 0) or 0)
+                total = int(ingestion.get("total", 0) or 0)
+                if total > 0:
+                    st.progress(min(1.0, max(0.0, done / total)), text=message)
+                else:
+                    st.info(message, icon=":material/hourglass_top:")
+                if ingestion.get("cancellable"):
+                    st.button(
+                        "İptal",
+                        key="native_pdf_cancel_v19",
+                        on_click=_cancel_native_pdf,
+                        use_container_width=True,
+                    )
             else:
-                st.info(message, icon=":material/hourglass_top:")
-            if ingestion.get("cancellable"):
-                st.button(
-                    "İptal",
-                    key="native_pdf_cancel_v17",
-                    on_click=_cancel_native_pdf,
-                    use_container_width=True,
-                )
-        else:
-            active = shared.get("active_name")
-            if active:
-                st.caption(f"Aktif PDF: {active}")
-            elif shared.get("default_available"):
-                st.caption("Varsayılan PDF hazırlanıyor.")
-            else:
-                st.caption("Henüz aktif PDF yok.")
+                active = shared.get("active_name")
+                if active:
+                    st.caption(f"Aktif PDF: {active}")
+                elif shared.get("default_available"):
+                    st.caption("Varsayılan PDF hazırlanıyor.")
+                else:
+                    st.caption("Henüz aktif PDF yok.")
 
 
 # Fragment bütün uygulamayı değil bu bileşeni yoklar. Asıl hesaplama Session işçilerindedir.
@@ -186,10 +187,26 @@ def main():
            Yalnız bu bileşeni görünür tut; diğer Streamlit elementlerini etkileme.
            Gerçek bekleme, iframe içindeki Gönderiliyor/Aranıyor durumuyla gösterilir. */
         [data-testid="stElementContainer"]:has(iframe[title*="research_studio"]){opacity:1!important;transition:none!important}
-        /* Native Streamlit PDF control: iframe'den bağımsız, sabit ve her zaman erişilebilir. */
-        .st-key-native_pdf_popover{position:fixed!important;top:10px!important;right:152px!important;z-index:2147483000!important;width:auto!important}
-        .st-key-native_pdf_popover [data-testid="stPopover"]>button{min-height:38px!important;border-radius:999px!important;padding:0 14px!important;box-shadow:0 6px 18px rgba(15,23,42,.08)!important}
-        @media(max-width:700px){.st-key-native_pdf_popover{right:72px!important;top:8px!important}.st-key-native_pdf_popover [data-testid="stPopover"]>button{padding:0 10px!important}}
+        /* Tek PDF kontrolü native Streamlit'tir; üst bara eklenmez. */
+        .st-key-native_pdf_surface{
+            position:fixed!important;
+            right:22px!important;
+            bottom:108px!important;
+            z-index:2147483000!important;
+            width:auto!important;
+        }
+        .st-key-native_pdf_surface [data-testid="stPopover"]>button{
+            min-height:40px!important;
+            border-radius:999px!important;
+            padding:0 14px!important;
+            background:rgba(255,255,255,.96)!important;
+            box-shadow:0 8px 24px rgba(15,23,42,.12)!important;
+            backdrop-filter:blur(18px);
+            -webkit-backdrop-filter:blur(18px);
+        }
+        @media(max-width:700px){
+            .st-key-native_pdf_surface{right:14px!important;bottom:94px!important}
+        }
         </style>
         """,
         unsafe_allow_html=True,

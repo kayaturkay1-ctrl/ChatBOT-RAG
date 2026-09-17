@@ -4567,21 +4567,16 @@ class Session:
             self.photo_manifest = engine.ui_image_manifest(None)
             self._prune_photos()
             return
-        if action == "open_native_pdf_upload":
-            # UI control command only. The actual bytes arrive through Streamlit's
-            # native st.file_uploader endpoint and are handed to
-            # start_native_pdf_upload(), not through the custom component channel.
-            return
         if action == "upload_begin":
             kind = command.get("kind")
             name = Path(str(command.get("name", "")).replace("\\", "/")).name
             size = int(command.get("size", 0))
             suffix = Path(name).suffix.lower()
-            if kind not in ("pdf", "photo") or not name or not 0 < size <= 20 * 1024 * 1024:
-                raise ValueError("Dosya en fazla 20 MB olmalıdır.")
-            if kind == "pdf" and suffix != ".pdf":
-                raise ValueError("Yalnızca PDF yükleyebilirsiniz.")
-            if kind == "photo" and suffix not in (".jpg", ".jpeg", ".png", ".webp", ".gif"):
+            # Custom component transport is photo-only. PDF bytes never enter
+            # this command channel; Streamlit st.file_uploader owns PDF transport.
+            if kind != "photo" or not name or not 0 < size <= 20 * 1024 * 1024:
+                raise ValueError("Geçersiz fotoğraf yüklemesi.")
+            if suffix not in (".jpg", ".jpeg", ".png", ".webp", ".gif"):
                 raise ValueError("Dosya türü desteklenmiyor.")
             if self.uploads:
                 raise ValueError("Önceki dosyanın yüklenmesini bekleyin.")
@@ -4599,9 +4594,8 @@ class Session:
             encoded = command.get("chunk", "")
             if not item:
                 raise ValueError("Yükleme oturumu bulunamadı.")
-            # Cloud/WAN yüklemelerinde 512 KiB parçalar gereksiz fazla ACK/rerun
-            # üretiyordu. Frontend artık 2 MiB raw parça gönderir; base64 yaklaşık
-            # %33 büyüdüğü için 3 MiB encoded sınır güvenli pay bırakır.
+            # Bu eski komut kanalı yalnız fotoğraf içindir. PDF yükleme native
+            # Streamlit uploader üzerinden server'a doğrudan gelir.
             if not isinstance(encoded, str) or len(encoded) > 3 * 1024 * 1024:
                 raise ValueError("Dosya parçası çok büyük.")
             data = base64.b64decode(encoded, validate=True)
@@ -4725,17 +4719,11 @@ class Session:
                     if not self.closed:
                         self.photo, self.photo_preview, self.photo_manifest = path, preview, manifest
                         adopted = True
-            else:
-                with self.lock:
-                    if self.closed:
-                        return
-                self.knowledge.start_ingest(path, self, kind="uploaded")
         except Exception as exc:
             with self.lock:
                 self.error = {"id": command_id, "message": str(exc)}
-                if item["kind"] == "photo":
-                    self.photo_manifest = json.dumps({"id": uuid.uuid4().hex, "ready": False,
-                        "name": item["path"].name, "error": str(exc)}, ensure_ascii=False)
+                self.photo_manifest = json.dumps({"id": uuid.uuid4().hex, "ready": False,
+                    "name": item["path"].name, "error": str(exc)}, ensure_ascii=False)
         finally:
             with self.lock:
                 if not adopted:
