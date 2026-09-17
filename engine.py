@@ -3302,8 +3302,6 @@ import bleach
 import numpy as np
 from markdown_it import MarkdownIt
 from PIL import Image
-from sentence_transformers import SentenceTransformer
-import torch
 import engine
 
 PDF_LOCK = threading.RLock()
@@ -3314,6 +3312,12 @@ API_SLOTS = threading.BoundedSemaphore(max(1, int(os.getenv("MAX_API_CONCURRENCY
 # ============================================================
 # Sunucu process'inde tek model bulunur. Streamlit'teki bütün kullanıcılar aynı
 # modeli kullanır; kullanıcı başına model/process/Queue oluşturulmaz.
+#
+# Cloud'daki ONNX yolu sentence-transformers/Optimum'a bağlı değildir. Bu bilinçli:
+# sentence-transformers[onnx] 6.0.x ile optimum-onnx'in transformers aralıkları
+# çakışabildiği gibi, sentence-transformers Linux'ta PyTorch/CUDA paketlerini de
+# transitif olarak kurabilir. Doğrudan ONNX Runtime + HF tokenizer kullanmak hem
+# dependency graph'ını hem de runtime RAM'ini küçültür.
 DEFAULT_LOCAL_E5 = r"C:\Users\kayat\e5-modelim"
 E5_MODEL_PATH = os.getenv("E5_MODEL_PATH", "").strip()
 E5_BACKEND = os.getenv("E5_BACKEND", "torch").strip().lower() or "torch"
@@ -3328,30 +3332,59 @@ if not E5_MODEL_PATH:
                         if E5_BACKEND == "onnx" else "intfloat/multilingual-e5-base")
         E5_MODEL_PATH = os.getenv("E5_MODEL_NAME", default_name)
 
-E5_DEVICE = os.getenv("E5_DEVICE", "").strip() or ("cuda" if E5_BACKEND == "torch" and torch.cuda.is_available() else "cpu")
 E5_ONNX_FILE = os.getenv("E5_ONNX_FILE", "onnx/model_quantized.onnx").strip()
-
-torch.set_num_threads(max(1, int(os.getenv("E5_NUM_THREADS", os.environ["OMP_NUM_THREADS"]))))
-try:
-    torch.set_num_interop_threads(max(1, int(os.getenv("E5_INTEROP_THREADS", "1"))))
-except RuntimeError:
-    pass  # Hot reload: PyTorch inter-op havuzu zaten başlatılmış olabilir.
+E5_TOKENIZER_NAME = os.getenv("E5_TOKENIZER_NAME", E5_MODEL_PATH).strip() or E5_MODEL_PATH
+E5_NUM_THREADS = max(1, int(os.getenv("E5_NUM_THREADS", os.environ.get("OMP_NUM_THREADS", "2"))))
+E5_INTEROP_THREADS = max(1, int(os.getenv("E5_INTEROP_THREADS", "1")))
 
 if E5_BACKEND == "onnx":
-    print(f"E5 modeli yükleniyor: {E5_MODEL_PATH} · backend=onnx · file={E5_ONNX_FILE} · provider=CPUExecutionProvider")
-    _E5_MODEL = SentenceTransformer(
-        E5_MODEL_PATH,
-        backend="onnx",
-        device="cpu",
-        model_kwargs={
-            "file_name": E5_ONNX_FILE,
-            "provider": "CPUExecutionProvider",
-        },
-    )
+    # Torch/SentenceTransformers hiç import edilmez. Community Cloud'da bu hem RAM'i
+    # hem de paket kurulumunu ciddi biçimde azaltır.
+    from huggingface_hub import hf_hub_download
+    import onnxruntime as ort
+    from transformers import AutoTokenizer
+
+    E5_DEVICE = "cpu"
+    if Path(E5_MODEL_PATH).exists():
+        _e5_root = Path(E5_MODEL_PATH)
+        _E5_ONNX_PATH = (_e5_root / E5_ONNX_FILE).resolve()
+        if not _E5_ONNX_PATH.is_file():
+            raise FileNotFoundError(f"ONNX E5 dosyası bulunamadı: {_E5_ONNX_PATH}")
+    else:
+        _E5_ONNX_PATH = Path(hf_hub_download(repo_id=E5_MODEL_PATH, filename=E5_ONNX_FILE))
+
+    print(f"E5 tokenizer yükleniyor: {E5_TOKENIZER_NAME}")
+    _E5_TOKENIZER = AutoTokenizer.from_pretrained(E5_TOKENIZER_NAME, use_fast=True)
+
+    so = ort.SessionOptions()
+    so.intra_op_num_threads = E5_NUM_THREADS
+    so.inter_op_num_threads = E5_INTEROP_THREADS
+    so.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+    so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+    # Community Cloud'da peak/retained RAM'i düşük tut. Gerekirse env ile açılabilir.
+    so.enable_cpu_mem_arena = str(os.getenv("E5_ORT_CPU_ARENA", "0")).strip().lower() in {"1", "true", "yes", "on"}
+    so.enable_mem_pattern = str(os.getenv("E5_ORT_MEM_PATTERN", "0")).strip().lower() in {"1", "true", "yes", "on"}
+
+    print(f"E5 modeli yükleniyor: {E5_MODEL_PATH} · backend=onnxruntime-direct · file={E5_ONNX_FILE} · provider=CPUExecutionProvider")
+    _E5_MODEL = ort.InferenceSession(str(_E5_ONNX_PATH), sess_options=so, providers=["CPUExecutionProvider"])
+    _E5_INPUT_NAMES = {item.name for item in _E5_MODEL.get_inputs()}
+    _E5_OUTPUT_META = [(item.name, item.shape) for item in _E5_MODEL.get_outputs()]
 else:
+    # Yerel/GPU yolu eski davranışı korur.
+    import torch
+    from sentence_transformers import SentenceTransformer
+
+    E5_DEVICE = os.getenv("E5_DEVICE", "").strip() or ("cuda" if torch.cuda.is_available() else "cpu")
+    torch.set_num_threads(E5_NUM_THREADS)
+    try:
+        torch.set_num_interop_threads(E5_INTEROP_THREADS)
+    except RuntimeError:
+        pass  # Hot reload: PyTorch inter-op havuzu zaten başlatılmış olabilir.
+
     print(f"E5 modeli yükleniyor: {E5_MODEL_PATH} · backend=torch · device={E5_DEVICE}")
     _E5_MODEL = SentenceTransformer(E5_MODEL_PATH, device=E5_DEVICE)
     _E5_MODEL.eval()
+
 _E5_LOCK = threading.Condition()
 _E5_WAITERS = deque()
 print("E5 modeli hazır.")
@@ -3427,15 +3460,68 @@ def embedding_turn(cancel=None):
 
 
 class DirectE5:
-    """Tek shared SentenceTransformer instance'ına doğrudan erişim."""
+    """Process-wide shared E5 facade; torch locally, direct ONNX Runtime in Cloud."""
     loaded = True
     device = E5_DEVICE
 
     def get_sentence_embedding_dimension(self):
-        try:
-            return int(_E5_MODEL.get_sentence_embedding_dimension())
-        except Exception:
-            return 768
+        if E5_BACKEND == "torch":
+            try:
+                return int(_E5_MODEL.get_sentence_embedding_dimension())
+            except Exception:
+                return 768
+        # multilingual-e5-base is 768-d; keep this explicit so an empty encode does
+        # not need a warm-up inference.
+        return 768
+
+    @staticmethod
+    def _onnx_encode(batch_texts, normalize_embeddings=True):
+        encoded = _E5_TOKENIZER(
+            batch_texts,
+            max_length=512,
+            padding=True,
+            truncation=True,
+            return_tensors="np",
+        )
+        ort_inputs = {}
+        input_ids = np.asarray(encoded["input_ids"], dtype=np.int64)
+        for name in _E5_INPUT_NAMES:
+            if name in encoded:
+                ort_inputs[name] = np.asarray(encoded[name], dtype=np.int64)
+            elif name == "token_type_ids":
+                ort_inputs[name] = np.zeros_like(input_ids, dtype=np.int64)
+            else:
+                raise ValueError(f"ONNX E5 beklenmeyen input istiyor: {name}")
+
+        raw = _E5_MODEL.run(None, ort_inputs)
+        batch_n = len(batch_texts)
+        embedding = None
+
+        # Optimum-style feature extraction exports normally return
+        # last_hidden_state [B, T, 768]. Some sentence-embedding exports may already
+        # expose [B, 768], so support both without assuming output ordering names.
+        for value in raw:
+            arr = np.asarray(value)
+            if arr.ndim == 3 and arr.shape[0] == batch_n and arr.shape[-1] == 768:
+                mask = np.asarray(encoded["attention_mask"], dtype=np.float32)[..., None]
+                denom = np.maximum(mask.sum(axis=1), 1.0)
+                embedding = (arr.astype(np.float32, copy=False) * mask).sum(axis=1) / denom
+                break
+        if embedding is None:
+            for value in raw:
+                arr = np.asarray(value)
+                if arr.ndim == 2 and arr.shape[0] == batch_n and arr.shape[-1] == 768:
+                    embedding = arr.astype(np.float32, copy=False)
+                    break
+        if embedding is None:
+            shapes = [tuple(np.asarray(value).shape) for value in raw]
+            raise ValueError(f"ONNX E5 embedding çıktısı bulunamadı. Çıktılar: {shapes}; meta={_E5_OUTPUT_META}")
+
+        embedding = np.asarray(embedding, dtype=np.float32)
+        if normalize_embeddings:
+            norms = np.linalg.norm(embedding, axis=1, keepdims=True)
+            embedding = embedding / np.maximum(norms, np.finfo(np.float32).eps)
+        return np.ascontiguousarray(embedding, dtype=np.float32)
 
     def encode(self, texts, progress=None, cancel=None, **kwargs):
         texts = [texts] if isinstance(texts, str) else list(texts)
@@ -3447,22 +3533,20 @@ class DirectE5:
         options = dict(kwargs)
         options.setdefault("show_progress_bar", False)
         options["convert_to_numpy"] = True
+        normalize_embeddings = bool(options.get("normalize_embeddings", False))
         batch_size = max(1, min(64, int(options.pop("batch_size", os.getenv("E5_BATCH_SIZE", "16")))))
 
-        # Query tek elemanlıdır; PDF ingestion ise batch'lenir. Böylece global model
-        # RAM/GPU'da kalırken PDF ilerlemesi ve iptal kontrolü korunur.
-        # [D04] Batch listesi + concatenate aynı vektörleri iki büyük tamponda tutuyordu.
-        # İlk batch’te tek sonuç matrisi ayrılır; her batch kendi satır aralığına yazılır.
         output = None
         for start in range(0, len(texts), batch_size):
+            batch = texts[start:start + batch_size]
             with embedding_turn(cancel):
                 if E5_BACKEND == "torch":
                     with torch.inference_mode():
-                        part = _E5_MODEL.encode(texts[start:start + batch_size], batch_size=batch_size, **options)
+                        part = _E5_MODEL.encode(batch, batch_size=batch_size, **options)
                 else:
-                    part = _E5_MODEL.encode(texts[start:start + batch_size], batch_size=batch_size, **options)
+                    part = self._onnx_encode(batch, normalize_embeddings=normalize_embeddings)
             part = np.asarray(part, dtype=np.float32)
-            if part.ndim != 2 or part.shape[0] != len(texts[start:start + batch_size]):
+            if part.ndim != 2 or part.shape[0] != len(batch):
                 raise ValueError("Embedding çıktısının boyutu geçersiz.")
             if output is None:
                 output = np.empty((len(texts), part.shape[1]), dtype=np.float32)
@@ -3470,7 +3554,7 @@ class DirectE5:
                 raise ValueError("Embedding boyutu batch'ler arasında değişti.")
             output[start:start + len(part)] = part
             if progress:
-                progress("embedding", min(start + batch_size, len(texts)), len(texts), 0)
+                progress("embedding", min(start + len(part), len(texts)), len(texts), 0)
 
         if cancel is not None and cancel.is_set():
             raise IngestionCancelled("İşlem iptal edildi.")
@@ -3506,7 +3590,7 @@ class DocumentStore:
     başlatmalarda kalıcı olmayabileceğinden default.pdf her zaman güvenli fallback'tir.
     """
     MAX_BYTES = 160 * 1024 * 1024
-    _E5_FINGERPRINT = f"{E5_MODEL_PATH}|{E5_BACKEND}|{E5_ONNX_FILE if E5_BACKEND == 'onnx' else E5_DEVICE}"
+    _E5_FINGERPRINT = f"{E5_MODEL_PATH}|{E5_BACKEND}|direct-ort-v1|{E5_ONNX_FILE if E5_BACKEND == 'onnx' else E5_DEVICE}"
     FORMAT = "e5-parent1000-child250-v3:" + hashlib.sha256(_E5_FINGERPRINT.encode()).hexdigest()[:16]
 
     def __init__(self, root):
