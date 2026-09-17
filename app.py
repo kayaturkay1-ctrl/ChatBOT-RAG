@@ -11,7 +11,7 @@ from frontend import component_directory
 ROOT = Path(__file__).resolve().parent
 # Üç dosya birlikte güncellenmelidir: yeni runtime fark protokolü eski JS ile karıştırılmamalı.
 # Şema anahtarı, hot-reload sırasında eski Session/component nesnesinin tekrar kullanılmasını önler.
-SESSION_SCHEMA_VERSION = "2026-09-17-native-upload-v11"
+SESSION_SCHEMA_VERSION = "2026-09-17-onnx-cloud-v12"
 
 
 @st.cache_resource

@@ -3316,9 +3316,20 @@ API_SLOTS = threading.BoundedSemaphore(max(1, int(os.getenv("MAX_API_CONCURRENCY
 # modeli kullanır; kullanıcı başına model/process/Queue oluşturulmaz.
 DEFAULT_LOCAL_E5 = r"C:\Users\kayat\e5-modelim"
 E5_MODEL_PATH = os.getenv("E5_MODEL_PATH", "").strip()
+E5_BACKEND = os.getenv("E5_BACKEND", "torch").strip().lower() or "torch"
+if E5_BACKEND not in ("torch", "onnx"):
+    raise ValueError("E5_BACKEND yalnızca 'torch' veya 'onnx' olabilir.")
+
 if not E5_MODEL_PATH:
-    E5_MODEL_PATH = DEFAULT_LOCAL_E5 if Path(DEFAULT_LOCAL_E5).exists() else os.getenv("E5_MODEL_NAME", "intfloat/multilingual-e5-base")
-E5_DEVICE = os.getenv("E5_DEVICE", "").strip() or ("cuda" if torch.cuda.is_available() else "cpu")
+    if Path(DEFAULT_LOCAL_E5).exists() and E5_BACKEND == "torch":
+        E5_MODEL_PATH = DEFAULT_LOCAL_E5
+    else:
+        default_name = ("onnx-community/multilingual-e5-base-ONNX"
+                        if E5_BACKEND == "onnx" else "intfloat/multilingual-e5-base")
+        E5_MODEL_PATH = os.getenv("E5_MODEL_NAME", default_name)
+
+E5_DEVICE = os.getenv("E5_DEVICE", "").strip() or ("cuda" if E5_BACKEND == "torch" and torch.cuda.is_available() else "cpu")
+E5_ONNX_FILE = os.getenv("E5_ONNX_FILE", "onnx/model_quantized.onnx").strip()
 
 torch.set_num_threads(max(1, int(os.getenv("E5_NUM_THREADS", os.environ["OMP_NUM_THREADS"]))))
 try:
@@ -3326,9 +3337,21 @@ try:
 except RuntimeError:
     pass  # Hot reload: PyTorch inter-op havuzu zaten başlatılmış olabilir.
 
-print(f"E5 modeli yükleniyor: {E5_MODEL_PATH} · device={E5_DEVICE}")
-_E5_MODEL = SentenceTransformer(E5_MODEL_PATH, device=E5_DEVICE)
-_E5_MODEL.eval()
+if E5_BACKEND == "onnx":
+    print(f"E5 modeli yükleniyor: {E5_MODEL_PATH} · backend=onnx · file={E5_ONNX_FILE} · provider=CPUExecutionProvider")
+    _E5_MODEL = SentenceTransformer(
+        E5_MODEL_PATH,
+        backend="onnx",
+        device="cpu",
+        model_kwargs={
+            "file_name": E5_ONNX_FILE,
+            "provider": "CPUExecutionProvider",
+        },
+    )
+else:
+    print(f"E5 modeli yükleniyor: {E5_MODEL_PATH} · backend=torch · device={E5_DEVICE}")
+    _E5_MODEL = SentenceTransformer(E5_MODEL_PATH, device=E5_DEVICE)
+    _E5_MODEL.eval()
 _E5_LOCK = threading.Condition()
 _E5_WAITERS = deque()
 print("E5 modeli hazır.")
@@ -3432,8 +3455,12 @@ class DirectE5:
         # İlk batch’te tek sonuç matrisi ayrılır; her batch kendi satır aralığına yazılır.
         output = None
         for start in range(0, len(texts), batch_size):
-            with embedding_turn(cancel), torch.inference_mode():
-                part = _E5_MODEL.encode(texts[start:start + batch_size], batch_size=batch_size, **options)
+            with embedding_turn(cancel):
+                if E5_BACKEND == "torch":
+                    with torch.inference_mode():
+                        part = _E5_MODEL.encode(texts[start:start + batch_size], batch_size=batch_size, **options)
+                else:
+                    part = _E5_MODEL.encode(texts[start:start + batch_size], batch_size=batch_size, **options)
             part = np.asarray(part, dtype=np.float32)
             if part.ndim != 2 or part.shape[0] != len(texts[start:start + batch_size]):
                 raise ValueError("Embedding çıktısının boyutu geçersiz.")
@@ -3479,7 +3506,8 @@ class DocumentStore:
     başlatmalarda kalıcı olmayabileceğinden default.pdf her zaman güvenli fallback'tir.
     """
     MAX_BYTES = 160 * 1024 * 1024
-    FORMAT = "e5-parent1000-child250-v2:" + hashlib.sha256(E5_MODEL_PATH.encode()).hexdigest()[:16]
+    _E5_FINGERPRINT = f"{E5_MODEL_PATH}|{E5_BACKEND}|{E5_ONNX_FILE if E5_BACKEND == 'onnx' else E5_DEVICE}"
+    FORMAT = "e5-parent1000-child250-v3:" + hashlib.sha256(_E5_FINGERPRINT.encode()).hexdigest()[:16]
 
     def __init__(self, root):
         self.root = Path(root).resolve()
@@ -4449,6 +4477,11 @@ class Session:
             self.photo_manifest = engine.ui_image_manifest(None)
             self._prune_photos()
             return
+        if action == "open_native_pdf_upload":
+            # UI control command only. The actual bytes arrive through Streamlit's
+            # native st.file_uploader endpoint and are handed to
+            # start_native_pdf_upload(), not through the custom component channel.
+            return
         if action == "upload_begin":
             kind = command.get("kind")
             name = Path(str(command.get("name", "")).replace("\\", "/")).name
@@ -4506,6 +4539,53 @@ class Session:
                 raise
             return
         raise ValueError("Bilinmeyen işlem.")
+
+    def start_native_pdf_upload(self, name, stream, size):
+        """Start the existing shared-PDF ingestion from a native Streamlit upload.
+
+        Only transport changes: st.file_uploader has already transferred the bytes
+        to the server. We stage them in this session's temporary directory, then
+        SharedKnowledgeBase.start_ingest() performs its existing synchronous copy
+        into shared storage before launching the unchanged background ingestion job.
+        """
+        safe_name = Path(str(name or "").replace("\\", "/")).name
+        size = int(size or 0)
+        if not safe_name or Path(safe_name).suffix.lower() != ".pdf":
+            raise ValueError("Yalnızca PDF yükleyebilirsiniz.")
+        if not 0 < size <= 20 * 1024 * 1024:
+            raise ValueError("Dosya en fazla 20 MB olabilir.")
+        with self.lock:
+            if self.closed:
+                raise ValueError("Oturum kapatıldı.")
+            if self.busy or self.uploads:
+                raise ValueError("Mevcut işlemin tamamlanmasını bekleyin.")
+
+        directory = self.folder / uuid.uuid4().hex
+        directory.mkdir()
+        path = directory / safe_name
+        try:
+            try:
+                stream.seek(0)
+            except Exception:
+                pass
+            written = 0
+            with path.open("wb") as handle:
+                while True:
+                    chunk = stream.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    written += len(chunk)
+                    if written > 20 * 1024 * 1024:
+                        raise ValueError("Dosya en fazla 20 MB olabilir.")
+                    handle.write(chunk)
+            if written != size:
+                raise ValueError("PDF aktarımı eksik tamamlandı.")
+
+            # start_ingest copies the file into the shared incoming directory before
+            # it returns, so this per-session staging file can be deleted immediately.
+            self.knowledge.start_ingest(str(path), self, kind="uploaded")
+        finally:
+            self._remove_upload(path)
 
     def _remove_upload(self, path):
         path = Path(path)
