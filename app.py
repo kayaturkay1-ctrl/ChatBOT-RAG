@@ -11,7 +11,7 @@ from frontend import component_directory
 ROOT = Path(__file__).resolve().parent
 # Üç dosya birlikte güncellenmelidir: yeni runtime fark protokolü eski JS ile karıştırılmamalı.
 # Şema anahtarı, hot-reload sırasında eski Session/component nesnesinin tekrar kullanılmasını önler.
-SESSION_SCHEMA_VERSION = "2026-09-17-cloud-upload-v9"
+SESSION_SCHEMA_VERSION = "2026-09-17-native-upload-v11"
 
 
 @st.cache_resource
@@ -42,11 +42,58 @@ def shared_knowledge_base(schema_version):
     )
 
 
-def receive_command():
-    # Her browser kendi Session'ına komut yollar; Session yalnız chat state'ini taşır.
-    command = st.session_state.get("research-studio")
-    if command:
-        st.session_state.research_session.dispatch(command)
+# V1 custom component değeri setComponentValue() ile Python'a döner.
+# Cloud dağıtımında komut yürütmesini yalnız on_change callback'ine bağlamak kırılgandı;
+# component'in döndürdüğü command doğrudan fragment içinde dispatch edilir.
+# command_id ayrıca burada filtrelenir; Session.seen_commands ikinci savunma katmanıdır.
+def dispatch_component_command(session, command):
+    if not isinstance(command, dict) or not isinstance(command.get("id"), str):
+        return None
+    ident = command["id"][:100]
+    if st.session_state.get("_research_last_component_command") == ident:
+        return None
+    st.session_state["_research_last_component_command"] = ident
+    session.dispatch(command)
+    return command
+
+
+@st.dialog("PDF yükle", width="small")
+def native_pdf_upload_dialog():
+    """PDF bytes are transferred by Streamlit's native upload endpoint.
+
+    The custom component only opens this dialog; it never base64-encodes the PDF.
+    After Streamlit has received the file, the existing SharedKnowledgeBase ingestion
+    pipeline takes over unchanged.
+    """
+    session = st.session_state.research_session
+    generation = int(st.session_state.get("_research_native_pdf_generation", 0))
+    uploaded = st.file_uploader(
+        "PDF dosyasını seçin veya buraya sürükleyin",
+        type=["pdf"],
+        accept_multiple_files=False,
+        key=f"research-native-pdf-{generation}",
+        help="En fazla 20 MB PDF yükleyebilirsiniz.",
+    )
+    if uploaded is None:
+        st.caption("Dosya Streamlit'in yerel upload kanalından aktarılır; Base64 chunk gönderimi kullanılmaz.")
+        return
+
+    size = int(getattr(uploaded, "size", 0) or 0)
+    if not 0 < size <= 20 * 1024 * 1024:
+        st.error("Dosya en fazla 20 MB olabilir.")
+        return
+
+    st.caption(f"{uploaded.name} · {size / (1024 * 1024):.1f} MB")
+    if st.button("Bu PDF'yi etkinleştir", type="primary", use_container_width=True):
+        try:
+            session.start_native_pdf_upload(uploaded.name, uploaded, size)
+        except Exception as exc:
+            st.error(str(exc))
+            return
+        st.session_state["_research_native_pdf_generation"] = generation + 1
+        # st.dialog programmatic close: a full rerun closes the modal while the
+        # existing background ingestion worker continues normally.
+        st.rerun()
 
 
 # Fragment bütün uygulamayı değil bu bileşeni yoklar. Asıl hesaplama Session işçilerindedir.
@@ -57,12 +104,14 @@ def studio():
     # OPTİMİZASYON: yalnız bu fragment yenilenir; PDF/model yükleme cache'tedir.
     # Hazır sunucu durumunun tarayıcıya ulaşması bu yoklama aralığını da bekleyebilir.
     session = st.session_state.research_session
-    component_definition(SESSION_SCHEMA_VERSION)(
+    command = component_definition(SESSION_SCHEMA_VERSION)(
         snapshot=session.snapshot(incremental=True),
         key="research-studio",
         default=None,
-        on_change=receive_command,
     )
+    handled = dispatch_component_command(session, command)
+    if handled and handled.get("action") == "open_native_pdf_upload":
+        native_pdf_upload_dialog()
 
 
 def main():
