@@ -3362,8 +3362,8 @@ if E5_BACKEND == "onnx":
     so.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
     so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
     # Community Cloud'da peak/retained RAM'i düşük tut. Gerekirse env ile açılabilir.
-    so.enable_cpu_mem_arena = str(os.getenv("E5_ORT_CPU_ARENA", "0")).strip().lower() in {"1", "true", "yes", "on"}
-    so.enable_mem_pattern = str(os.getenv("E5_ORT_MEM_PATTERN", "0")).strip().lower() in {"1", "true", "yes", "on"}
+    so.enable_cpu_mem_arena = str(os.getenv("E5_ORT_CPU_ARENA", "1")).strip().lower() in {"1", "true", "yes", "on"}
+    so.enable_mem_pattern = str(os.getenv("E5_ORT_MEM_PATTERN", "1")).strip().lower() in {"1", "true", "yes", "on"}
 
     print(f"E5 modeli yükleniyor: {E5_MODEL_PATH} · backend=onnxruntime-direct · file={E5_ONNX_FILE} · provider=CPUExecutionProvider")
     _E5_MODEL = ort.InferenceSession(str(_E5_ONNX_PATH), sess_options=so, providers=["CPUExecutionProvider"])
@@ -3537,8 +3537,10 @@ class DirectE5:
         batch_size = max(1, min(64, int(options.pop("batch_size", os.getenv("E5_BATCH_SIZE", "16")))))
 
         output = None
+        encode_started = time.perf_counter()
         for start in range(0, len(texts), batch_size):
             batch = texts[start:start + batch_size]
+            batch_started = time.perf_counter()
             with embedding_turn(cancel):
                 if E5_BACKEND == "torch":
                     with torch.inference_mode():
@@ -3554,7 +3556,11 @@ class DirectE5:
                 raise ValueError("Embedding boyutu batch'ler arasında değişti.")
             output[start:start + len(part)] = part
             if progress:
-                progress("embedding", min(start + len(part), len(texts)), len(texts), 0)
+                elapsed = time.perf_counter() - encode_started
+                progress("embedding", min(start + len(part), len(texts)), len(texts), elapsed)
+            batch_elapsed = time.perf_counter() - batch_started
+            if batch_elapsed >= 10:
+                print(f"E5 yavaş batch: {start + 1}-{start + len(part)}/{len(texts)} · {batch_elapsed:.1f}s", flush=True)
 
         if cancel is not None and cancel.is_set():
             raise IngestionCancelled("İşlem iptal edildi.")

@@ -233,9 +233,7 @@ const upload=async(file,kind)=>{
  finally{uploading=false;const input=$('#apple-photo-upload input');if(input)input.value='';}
 };
 $('#apple-native-pdf-upload').addEventListener('click',()=>{
- if(pendingSend||latest?.busy)return error('Mevcut işlemin tamamlanmasını bekleyin.');
- if(!latest?.storage_ready)return error('Ortak PDF indeksi hazırlanıyor; lütfen bekleyin.');
- command('open_native_pdf_upload').catch(e=>error(e.message));
+ toast('PDF yükleme artık üst çubuktaki Streamlit PDF düğmesinden yapılır.','info');
 });
 $('#apple-photo-upload input').addEventListener('change',e=>{if(e.target.files[0])upload(e.target.files[0],'photo');});
 $('#pdf-selection-clear').addEventListener('click',()=>{$('#apple-pdf-upload .file-preview').hidden=true;$('#apple-pdf-upload .stem').textContent='';ui()?.refresh();});
@@ -324,7 +322,7 @@ post('streamlit:componentReady',{apiVersion:1});height();
 </div>
 </div><button class="gonder-butonu" type="button" aria-label="Gönder">↑</button><button id="apple-stop" type="button">Durdur</button><div id="apple-send-visual"><svg id="apple-send-shape" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 11 L12 5 L18 11 M12 5 L12 12 L12 19"/></svg></div><div id="apple-attachment-slot"><div id="apple-composer-attachment" hidden><span class="ai-file-icon">PDF</span><div><strong></strong><small>Belge seçildi</small></div></div></div></div></section>
 <aside id="apple-inspector-panel" class="column apple-inspector"><div id="apple-developer-title" class="apple-developer-heading">Geliştirici Modu</div><div class="row"><div class="apple-switch block"><label><input id="memory" type="checkbox" checked><span>🧠 Sohbet Hafızası</span></label><p>Son 10 mesajı hatırlar.</p></div><div class="apple-switch block"><label><input id="advanced-memory" type="checkbox" checked><span>⚡ Gelişmiş Hafıza</span></label><p>Özetlemeden tam iletir.</p></div></div>
-<div id="apple-data-controls" class="column"><div id="apple-pdf-heading" class="apple-section-header"><strong>PDF Veritabanı</strong><span>Yeni bir PDF yüklediğinizde ortak arama bağlamı tüm kullanıcılar için güncellenir.</span></div><div id="apple-pdf-upload" class="apple-upload block"><button type="button" class="upload-drop" id="apple-native-pdf-upload"><span class="upload-icon">↥</span><span>PDF yükle</span><small>Hızlı Streamlit yükleme</small></button><button id="pdf-selection-clear" class="transport-field" aria-label="PDF seçimini kaldır">Kaldır</button><div class="file-preview" hidden><span class="stem"></span><span class="ext"></span></div></div><div id="apple-update-heading" class="apple-section-header"><strong>Güncelleme Durumu</strong><span>Okuma, vektörleştirme ve kayıt adımları.</span></div><div id="apple-update-status" class="apple-status block"><textarea readonly rows="5">Hazır.</textarea></div></div>
+<div id="apple-data-controls" class="column"><div id="apple-pdf-heading" class="apple-section-header"><strong>PDF Veritabanı</strong><span>PDF aktarımı artık yalnız Streamlit'in native uploader bileşeniyle yapılır.</span></div><div id="apple-pdf-upload" class="apple-upload block"><button type="button" class="upload-drop" id="apple-native-pdf-upload"><span class="upload-icon">↥</span><span>Streamlit PDF düğmesini kullanın</span><small>Üst çubuk · native uploader</small></button><button id="pdf-selection-clear" class="transport-field" aria-label="PDF seçimini kaldır">Kaldır</button><div class="file-preview" hidden><span class="stem"></span><span class="ext"></span></div></div><div id="apple-update-heading" class="apple-section-header"><strong>Güncelleme Durumu</strong><span>Okuma, vektörleştirme ve kayıt adımları.</span></div><div id="apple-update-status" class="apple-status block"><textarea readonly rows="5">Hazır.</textarea></div></div>
 <div id="apple-developer-panel" class="column"><section id="apple-telemetry" aria-label="İstek ölçümleri"><div class="ai-telemetry-head"><span>REQUEST TIMELINE</span><span class="ai-live-badge">Bekliyor</span></div><p class="ai-empty-metrics">Yeni bir istek gönderdiğinizde ölçümler burada görünür.</p><div class="ai-timeline"></div><div class="ai-retrieval"></div><div class="ai-token-breakdown"></div></section><div class="apple-section-header"><strong>İstek Analitiği</strong><span>Token ve maliyet bilgileri.</span></div><div id="token-card" class="apple-developer-box"></div><div class="apple-section-header"><strong>İstek Logu</strong><span>Modele giden JSON payload.</span></div><div class="apple-developer-box"><textarea id="request-log" readonly rows="10">Henüz bir istek gönderilmedi.</textarea></div></div></aside></div></main><script src="ui.js"></script><script src="bridge.js"></script></body></html>
 """,
 'streamlit.css': """/* Streamlit bağlantı yerleşimi; asıl tasarım ve animasyonlar style.css'te korunur. */
@@ -7824,10 +7822,7 @@ button.gonder-butonu {
             window.visualViewport?.addEventListener('resize',positionAttachmentMenu);
             window.visualViewport?.addEventListener('scroll',positionAttachmentMenu);
             const openFilePicker = () => {
-                if (documentUi.pending || documentUi.reset) return toast('PDF güncellemesinin tamamlanmasını bekleyin.');
-                const button = $('#apple-native-pdf-upload');
-                if (button && !button.disabled) button.click();
-                else toast('PDF yükleyici şu anda kullanılamıyor.','error');
+                toast('PDF yüklemek için üst çubuktaki Streamlit PDF düğmesini kullanın.','info');
             };
 
             const clearConversation = () => {

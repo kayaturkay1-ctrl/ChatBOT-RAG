@@ -11,7 +11,7 @@ from frontend import component_directory
 ROOT = Path(__file__).resolve().parent
 # Üç dosya birlikte güncellenmelidir: yeni runtime fark protokolü eski JS ile karıştırılmamalı.
 # Şema anahtarı, hot-reload sırasında eski Session/component nesnesinin tekrar kullanılmasını önler.
-SESSION_SCHEMA_VERSION = "2026-09-17-native-upload-v16"
+SESSION_SCHEMA_VERSION = "2026-09-17-streamlit-native-pdf-v17"
 
 
 @st.cache_resource
@@ -57,44 +57,97 @@ def dispatch_component_command(session, command):
     return command
 
 
-@st.dialog("PDF yükle", width="small", on_dismiss="ignore")
-def native_pdf_upload_dialog(open_id):
-    """Use Streamlit's native upload endpoint inside a dialog opened by the fragment.
+# PDF aktarımı tamamen Streamlit'in kendi widget/fragment katmanında yapılır.
+# Custom component yalnız sohbet/inspector arayüzünü taşır; PDF byte'ı veya
+# "uploader aç" komutu artık iframe üzerinden geçirilmez.
+NATIVE_PDF_KEY = "research_native_pdf_file_v17"
 
-    Streamlit explicitly supports opening st.dialog from a sequential fragment
-    rerun caused by a widget/component interaction.  Keeping the dialog on that
-    execution path avoids the fragile fragment -> full-app rerun -> conditional
-    dialog hand-off used in v14/v15.
+
+def _native_pdf_file_changed():
+    """st.file_uploader callback: transfer bittikten sonra ingestion'ı başlat.
+
+    Widget bir fragment içinde olduğu için bu callback tam sayfayı değil yalnız
+    PDF fragment'ini yeniden çalıştırır. Burada st.rerun() bilerek yoktur.
     """
-    session = st.session_state.research_session
-    safe_open_id = str(open_id or "upload")[:80]
-    uploaded = st.file_uploader(
-        "PDF dosyasını seçin veya buraya sürükleyin",
-        type=["pdf"],
-        accept_multiple_files=False,
-        key=f"research-native-pdf-{safe_open_id}",
-        help="En fazla 20 MB PDF yükleyebilirsiniz.",
-    )
+    session = st.session_state.get("research_session")
+    uploaded = st.session_state.get(NATIVE_PDF_KEY)
     if uploaded is None:
-        st.caption("Dosya Streamlit'in yerel upload kanalından aktarılır; Base64 chunk gönderimi kullanılmaz.")
+        st.session_state["_native_pdf_error"] = ""
         return
-
-    size = int(getattr(uploaded, "size", 0) or 0)
-    if not 0 < size <= 20 * 1024 * 1024:
-        st.error("Dosya en fazla 20 MB olabilir.")
+    if session is None:
+        st.session_state["_native_pdf_error"] = "Oturum henüz hazır değil."
         return
+    try:
+        session.start_native_pdf_upload(uploaded.name, uploaded, int(uploaded.size or 0))
+    except Exception as exc:
+        st.session_state["_native_pdf_error"] = str(exc)
+    else:
+        st.session_state["_native_pdf_error"] = ""
 
-    st.caption(f"{uploaded.name} · {size / (1024 * 1024):.1f} MB")
-    if st.button("Bu PDF'yi etkinleştir", type="primary", use_container_width=True,
-                 key=f"research-native-pdf-activate-{safe_open_id}"):
-        try:
-            session.start_native_pdf_upload(uploaded.name, uploaded, size)
-        except Exception as exc:
-            st.error(str(exc))
-            return
-        # A dialog is a fragment. A normal st.rerun() closes it with a full app
-        # rerun while the shared ingestion worker continues in the background.
-        st.rerun()
+
+def _cancel_native_pdf():
+    session = st.session_state.get("research_session")
+    if session is not None:
+        session.knowledge.cancel_ingest(session)
+
+
+@st.fragment(run_every=0.5, key="native-pdf")
+def native_pdf_controls():
+    """Native Streamlit PDF control surface. No dialog and no full-app rerun."""
+    session = st.session_state.research_session
+    shared = session.knowledge.snapshot_for(session)
+    ingestion = shared.get("ingestion") or {}
+    busy = shared.get("busy") == "upload"
+    ready = bool(shared.get("storage_ready"))
+    label = "PDF · İşleniyor" if busy else "PDF"
+
+    with st.popover(
+        label,
+        icon=":material/upload_file:",
+        key="native_pdf_popover",
+        on_change="ignore",
+        help="Ortak PDF'yi yükle veya değiştir",
+    ):
+        st.file_uploader(
+            "PDF dosyasını seçin veya buraya sürükleyin",
+            type=["pdf"],
+            accept_multiple_files=False,
+            key=NATIVE_PDF_KEY,
+            max_upload_size=20,
+            disabled=(busy or not ready),
+            on_change=_native_pdf_file_changed,
+            width="stretch",
+        )
+
+        error = st.session_state.get("_native_pdf_error", "")
+        if error:
+            st.error(error)
+
+        if not ready and not busy:
+            st.info("Ortak PDF indeksi hazırlanıyor. Yükleme, indeks hazır olduğunda açılacak.")
+        elif busy:
+            message = str(ingestion.get("message") or shared.get("status") or "PDF hazırlanıyor…")
+            done = int(ingestion.get("done", 0) or 0)
+            total = int(ingestion.get("total", 0) or 0)
+            if total > 0:
+                st.progress(min(1.0, max(0.0, done / total)), text=message)
+            else:
+                st.info(message, icon=":material/hourglass_top:")
+            if ingestion.get("cancellable"):
+                st.button(
+                    "İptal",
+                    key="native_pdf_cancel_v17",
+                    on_click=_cancel_native_pdf,
+                    use_container_width=True,
+                )
+        else:
+            active = shared.get("active_name")
+            if active:
+                st.caption(f"Aktif PDF: {active}")
+            elif shared.get("default_available"):
+                st.caption("Varsayılan PDF hazırlanıyor.")
+            else:
+                st.caption("Henüz aktif PDF yok.")
 
 
 # Fragment bütün uygulamayı değil bu bileşeni yoklar. Asıl hesaplama Session işçilerindedir.
@@ -110,12 +163,7 @@ def studio():
         key="research-studio",
         default=None,
     )
-    handled = dispatch_component_command(session, command)
-    if handled and handled.get("action") == "open_native_pdf_upload":
-        # This is a sequential fragment rerun triggered by the component value.
-        # Streamlit supports opening a dialog directly from this path. The dialog
-        # becomes its own fragment and survives later 100 ms studio polls.
-        native_pdf_upload_dialog(handled.get("id"))
+    dispatch_component_command(session, command)
 
 
 def main():
@@ -138,6 +186,10 @@ def main():
            Yalnız bu bileşeni görünür tut; diğer Streamlit elementlerini etkileme.
            Gerçek bekleme, iframe içindeki Gönderiliyor/Aranıyor durumuyla gösterilir. */
         [data-testid="stElementContainer"]:has(iframe[title*="research_studio"]){opacity:1!important;transition:none!important}
+        /* Native Streamlit PDF control: iframe'den bağımsız, sabit ve her zaman erişilebilir. */
+        .st-key-native_pdf_popover{position:fixed!important;top:10px!important;right:152px!important;z-index:2147483000!important;width:auto!important}
+        .st-key-native_pdf_popover [data-testid="stPopover"]>button{min-height:38px!important;border-radius:999px!important;padding:0 14px!important;box-shadow:0 6px 18px rgba(15,23,42,.08)!important}
+        @media(max-width:700px){.st-key-native_pdf_popover{right:72px!important;top:8px!important}.st-key-native_pdf_popover [data-testid="stPopover"]>button{padding:0 10px!important}}
         </style>
         """,
         unsafe_allow_html=True,
@@ -157,6 +209,7 @@ def main():
     if "research_session" not in st.session_state:
         st.session_state.research_session = Session(shared_knowledge_base(SESSION_SCHEMA_VERSION))
 
+    native_pdf_controls()
     studio()
 
 
