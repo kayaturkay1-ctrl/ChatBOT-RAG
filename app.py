@@ -11,7 +11,7 @@ from frontend import component_directory
 ROOT = Path(__file__).resolve().parent
 # Üç dosya birlikte güncellenmelidir: yeni runtime fark protokolü eski JS ile karıştırılmamalı.
 # Şema anahtarı, hot-reload sırasında eski Session/component nesnesinin tekrar kullanılmasını önler.
-SESSION_SCHEMA_VERSION = "2026-09-17-desktop-responsive-v15"
+SESSION_SCHEMA_VERSION = "2026-09-17-native-upload-v16"
 
 
 @st.cache_resource
@@ -57,30 +57,22 @@ def dispatch_component_command(session, command):
     return command
 
 
-def _dismiss_native_pdf_upload_dialog():
-    # Dialog state must live outside the 100 ms polling fragment.  Clearing the
-    # flag here prevents a later full-app rerun from reopening a dismissed modal.
-    st.session_state["_research_native_pdf_open"] = False
-    st.session_state["_research_native_pdf_generation"] = int(
-        st.session_state.get("_research_native_pdf_generation", 0)
-    ) + 1
+@st.dialog("PDF yükle", width="small", on_dismiss="ignore")
+def native_pdf_upload_dialog(open_id):
+    """Use Streamlit's native upload endpoint inside a dialog opened by the fragment.
 
-
-@st.dialog("PDF yükle", width="small", on_dismiss=_dismiss_native_pdf_upload_dialog)
-def native_pdf_upload_dialog():
-    """PDF bytes are transferred by Streamlit's native upload endpoint.
-
-    The custom component only opens this dialog; it never base64-encodes the PDF.
-    After Streamlit has received the file, the existing SharedKnowledgeBase ingestion
-    pipeline takes over unchanged.
+    Streamlit explicitly supports opening st.dialog from a sequential fragment
+    rerun caused by a widget/component interaction.  Keeping the dialog on that
+    execution path avoids the fragile fragment -> full-app rerun -> conditional
+    dialog hand-off used in v14/v15.
     """
     session = st.session_state.research_session
-    generation = int(st.session_state.get("_research_native_pdf_generation", 0))
+    safe_open_id = str(open_id or "upload")[:80]
     uploaded = st.file_uploader(
         "PDF dosyasını seçin veya buraya sürükleyin",
         type=["pdf"],
         accept_multiple_files=False,
-        key=f"research-native-pdf-{generation}",
+        key=f"research-native-pdf-{safe_open_id}",
         help="En fazla 20 MB PDF yükleyebilirsiniz.",
     )
     if uploaded is None:
@@ -93,17 +85,16 @@ def native_pdf_upload_dialog():
         return
 
     st.caption(f"{uploaded.name} · {size / (1024 * 1024):.1f} MB")
-    if st.button("Bu PDF'yi etkinleştir", type="primary", use_container_width=True):
+    if st.button("Bu PDF'yi etkinleştir", type="primary", use_container_width=True,
+                 key=f"research-native-pdf-activate-{safe_open_id}"):
         try:
             session.start_native_pdf_upload(uploaded.name, uploaded, size)
         except Exception as exc:
             st.error(str(exc))
             return
-        st.session_state["_research_native_pdf_open"] = False
-        st.session_state["_research_native_pdf_generation"] = generation + 1
-        # A full rerun closes the top-level modal while the existing background
-        # ingestion worker continues normally.
-        st.rerun(scope="app")
+        # A dialog is a fragment. A normal st.rerun() closes it with a full app
+        # rerun while the shared ingestion worker continues in the background.
+        st.rerun()
 
 
 # Fragment bütün uygulamayı değil bu bileşeni yoklar. Asıl hesaplama Session işçilerindedir.
@@ -121,12 +112,10 @@ def studio():
     )
     handled = dispatch_component_command(session, command)
     if handled and handled.get("action") == "open_native_pdf_upload":
-        # Do NOT render st.dialog from this 100 ms polling fragment.  The next
-        # fragment tick would omit the deduplicated command and could tear down
-        # the modal.  Persist intent in Session State, then open the dialog from
-        # main() on a full-app rerun.
-        st.session_state["_research_native_pdf_open"] = True
-        st.rerun(scope="app")
+        # This is a sequential fragment rerun triggered by the component value.
+        # Streamlit supports opening a dialog directly from this path. The dialog
+        # becomes its own fragment and survives later 100 ms studio polls.
+        native_pdf_upload_dialog(handled.get("id"))
 
 
 def main():
@@ -167,12 +156,6 @@ def main():
     # Session kullanıcıya özeldir; knowledge base ise st.cache_resource ile globaldir.
     if "research_session" not in st.session_state:
         st.session_state.research_session = Session(shared_knowledge_base(SESSION_SCHEMA_VERSION))
-
-    # The dialog is deliberately rendered at full-app level, independent of the
-    # high-frequency custom-component polling fragment.  Widget interactions inside
-    # the dialog then rerun only the dialog, as Streamlit intends.
-    if st.session_state.get("_research_native_pdf_open", False):
-        native_pdf_upload_dialog()
 
     studio()
 

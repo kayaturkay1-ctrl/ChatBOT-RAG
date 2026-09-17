@@ -117,7 +117,7 @@ const render=async data=>{
  $('#apple-update-status textarea').value=data.status||'';if($('#request-log').value!==data.request_log)$('#request-log').value=data.request_log||'';
  if($('#token-card')._html!==data.token_card){$('#token-card').innerHTML=data.token_card||'';$('#token-card')._html=data.token_card;}
  setDisabled('.gonder-butonu',Boolean(pendingSend)||Boolean(data.busy)||!data.storage_ready);
- setDisabled('#apple-native-pdf-upload',Boolean(pendingSend)||Boolean(data.busy)||!data.storage_ready);
+ setDisabled('#apple-native-pdf-upload',Boolean(pendingSend)||Boolean(data.busy));
  setDisabled('#apple-photo-upload input',Boolean(pendingSend)||Boolean(data.busy)||!data.storage_ready);
  ui()?.uploadBusy(data.busy==='upload');
  setDisabled('#apple-reset-pdf',Boolean(pendingSend)||Boolean(data.busy)||!data.storage_ready||!data.default_available);
@@ -233,7 +233,8 @@ const upload=async(file,kind)=>{
  finally{uploading=false;const input=$('#apple-photo-upload input');if(input)input.value='';}
 };
 $('#apple-native-pdf-upload').addEventListener('click',()=>{
- if(pendingSend||latest?.busy||!latest?.storage_ready)return error('Mevcut işlemin tamamlanmasını bekleyin.');
+ if(pendingSend||latest?.busy)return error('Mevcut işlemin tamamlanmasını bekleyin.');
+ if(!latest?.storage_ready)return error('Ortak PDF indeksi hazırlanıyor; lütfen bekleyin.');
  command('open_native_pdf_upload').catch(e=>error(e.message));
 });
 $('#apple-photo-upload input').addEventListener('change',e=>{if(e.target.files[0])upload(e.target.files[0],'photo');});
