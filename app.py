@@ -5,13 +5,23 @@ import os
 import streamlit as st
 import streamlit.components.v1 as components
 
+# Cloud'daki E5 ayarlarını model import edilmeden önce uygula; açık ortam ayarı önceliklidir.
+try:
+    for setting in ("E5_BACKEND", "E5_ONNX_MODEL", "E5_ONNX_FILE", "E5_MODEL_PATH", "E5_MODEL_NAME",
+                    "E5_DEVICE", "E5_DTYPE", "E5_NUM_THREADS", "E5_BATCH_SIZE", "E5_CACHE_MB", "E5_REVISION"):
+        value = st.secrets.get(setting)
+        if value is not None:
+            os.environ.setdefault(setting, str(value))
+except (FileNotFoundError, st.errors.StreamlitSecretNotFoundError):
+    pass
+
 from engine import Session, DocumentStore, SharedKnowledgeBase
 from frontend import component_directory
 
 ROOT = Path(__file__).resolve().parent
 # Üç dosya birlikte güncellenmelidir: yeni runtime fark protokolü eski JS ile karıştırılmamalı.
 # Şema anahtarı, hot-reload sırasında eski Session/component nesnesinin tekrar kullanılmasını önler.
-SESSION_SCHEMA_VERSION = "2026-09-17-streamlit-native-pdf-v19"
+SESSION_SCHEMA_VERSION = "2026-09-20-shared-pdf-fast-v9"
 
 
 @st.cache_resource
@@ -42,113 +52,43 @@ def shared_knowledge_base(schema_version):
     )
 
 
-# V1 custom component değeri setComponentValue() ile Python'a döner.
-# Cloud dağıtımında komut yürütmesini yalnız on_change callback'ine bağlamak kırılgandı;
-# component'in döndürdüğü command doğrudan fragment içinde dispatch edilir.
-# command_id ayrıca burada filtrelenir; Session.seen_commands ikinci savunma katmanıdır.
-def dispatch_component_command(session, command):
-    if not isinstance(command, dict) or not isinstance(command.get("id"), str):
-        return None
-    ident = command["id"][:100]
-    if st.session_state.get("_research_last_component_command") == ident:
-        return None
-    st.session_state["_research_last_component_command"] = ident
-    session.dispatch(command)
-    return command
+def receive_command(command=None):
+    # Her browser kendi Session'ına komut yollar; Session yalnız chat state'ini taşır.
+    command = command or st.session_state.get("research-studio")
+    if command and command.get("id") != st.session_state.get("_last_research_command"):
+        session = st.session_state.research_session
+        session.dispatch(command)
+        st.session_state["_last_research_command"] = command.get("id")
+        if command.get("action") == "open_pdf_upload" and (session.error or {}).get("id") != command.get("id"):
+            st.session_state["_pdf_dialog_pending"] = True
 
 
-# PDF aktarımı tamamen Streamlit'in kendi widget/fragment katmanında yapılır.
-# Custom component yalnız sohbet/inspector arayüzünü taşır; PDF byte'ı veya
-# "uploader aç" komutu artık iframe üzerinden geçirilmez.
-NATIVE_PDF_KEY = "research_native_pdf_file_v17"
+def dismiss_pdf_upload():
+    st.session_state["_pdf_dialog_open"] = False
 
 
-def _native_pdf_file_changed():
-    """st.file_uploader callback: transfer bittikten sonra ingestion'ı başlat.
-
-    Widget bir fragment içinde olduğu için bu callback tam sayfayı değil yalnız
-    PDF fragment'ini yeniden çalıştırır. Burada st.rerun() bilerek yoktur.
-    """
-    session = st.session_state.get("research_session")
-    uploaded = st.session_state.get(NATIVE_PDF_KEY)
-    if uploaded is None:
-        st.session_state["_native_pdf_error"] = ""
-        return
-    if session is None:
-        st.session_state["_native_pdf_error"] = "Oturum henüz hazır değil."
-        return
-    try:
-        session.start_native_pdf_upload(uploaded.name, uploaded, int(uploaded.size or 0))
-    except Exception as exc:
-        st.session_state["_native_pdf_error"] = str(exc)
-    else:
-        st.session_state["_native_pdf_error"] = ""
-
-
-def _cancel_native_pdf():
-    session = st.session_state.get("research_session")
-    if session is not None:
-        session.knowledge.cancel_ingest(session)
-
-
-@st.fragment(run_every=0.5, key="native-pdf")
-def native_pdf_controls():
-    """Tek PDF upload yüzeyi: yalnız Streamlit native widget'ları."""
+@st.dialog("Ortak PDF yükle", width="medium", on_dismiss=dismiss_pdf_upload)
+def pdf_upload_dialog():
     session = st.session_state.research_session
     shared = session.knowledge.snapshot_for(session)
-    ingestion = shared.get("ingestion") or {}
-    busy = shared.get("busy") == "upload"
-    ready = bool(shared.get("storage_ready"))
-    label = "PDF · İşleniyor" if busy else "PDF yükle"
-
-    with st.container(key="native_pdf_surface"):
-        with st.popover(
-            label,
-            icon=":material/upload_file:",
-            key="native_pdf_popover",
-            on_change="ignore",
-            help="Ortak PDF'yi yükle veya değiştir",
-        ):
-            st.file_uploader(
-                "PDF dosyasını seçin veya buraya sürükleyin",
-                type=["pdf"],
-                accept_multiple_files=False,
-                key=NATIVE_PDF_KEY,
-                max_upload_size=20,
-                disabled=(busy or not ready),
-                on_change=_native_pdf_file_changed,
-                width="stretch",
-            )
-
-            error = st.session_state.get("_native_pdf_error", "")
-            if error:
-                st.error(error)
-
-            if not ready and not busy:
-                st.info("Ortak PDF indeksi hazırlanıyor. Yükleme, indeks hazır olduğunda açılacak.")
-            elif busy:
-                message = str(ingestion.get("message") or shared.get("status") or "PDF hazırlanıyor…")
-                done = int(ingestion.get("done", 0) or 0)
-                total = int(ingestion.get("total", 0) or 0)
-                if total > 0:
-                    st.progress(min(1.0, max(0.0, done / total)), text=message)
-                else:
-                    st.info(message, icon=":material/hourglass_top:")
-                if ingestion.get("cancellable"):
-                    st.button(
-                        "İptal",
-                        key="native_pdf_cancel_v19",
-                        on_click=_cancel_native_pdf,
-                        use_container_width=True,
-                    )
-            else:
-                active = shared.get("active_name")
-                if active:
-                    st.caption(f"Aktif PDF: {active}")
-                elif shared.get("default_available"):
-                    st.caption("Varsayılan PDF hazırlanıyor.")
-                else:
-                    st.caption("Henüz aktif PDF yok.")
+    st.caption("Yeni PDF, mevcut yapıdaki gibi bütün kullanıcıların ortak indeksini günceller.")
+    epoch = st.session_state.get("_pdf_upload_epoch", 0)
+    uploaded = st.file_uploader("PDF seç veya buraya sürükle", type=["pdf"],
+                                max_upload_size=20, key=f"native-pdf-{epoch}",
+                                disabled=bool(shared["busy"] or session.busy or not shared["storage_ready"]))
+    profile = (shared.get("ingestion") or {}).get("profile")
+    if profile:
+        with st.expander("Son PDF işleminin süreleri"):
+            st.json(profile)
+    if uploaded is not None:
+        try:
+            session.start_native_pdf_upload(uploaded)
+        except (ValueError, OSError) as error:
+            st.error(str(error))
+        else:
+            st.session_state["_pdf_dialog_open"] = False
+            st.session_state["_pdf_upload_epoch"] = epoch + 1
+            st.rerun()
 
 
 # Fragment bütün uygulamayı değil bu bileşeni yoklar. Asıl hesaplama Session işçilerindedir.
@@ -163,8 +103,13 @@ def studio():
         snapshot=session.snapshot(incremental=True),
         key="research-studio",
         default=None,
+        on_change=receive_command,
     )
-    dispatch_component_command(session, command)
+    receive_command(command)
+    if st.session_state.pop("_pdf_dialog_pending", False):
+        st.session_state["_pdf_dialog_open"] = True
+        st.session_state["_pdf_upload_epoch"] = st.session_state.get("_pdf_upload_epoch", 0) + 1
+        st.rerun()
 
 
 def main():
@@ -187,26 +132,6 @@ def main():
            Yalnız bu bileşeni görünür tut; diğer Streamlit elementlerini etkileme.
            Gerçek bekleme, iframe içindeki Gönderiliyor/Aranıyor durumuyla gösterilir. */
         [data-testid="stElementContainer"]:has(iframe[title*="research_studio"]){opacity:1!important;transition:none!important}
-        /* Tek PDF kontrolü native Streamlit'tir; üst bara eklenmez. */
-        .st-key-native_pdf_surface{
-            position:fixed!important;
-            right:22px!important;
-            bottom:108px!important;
-            z-index:2147483000!important;
-            width:auto!important;
-        }
-        .st-key-native_pdf_surface [data-testid="stPopover"]>button{
-            min-height:40px!important;
-            border-radius:999px!important;
-            padding:0 14px!important;
-            background:rgba(255,255,255,.96)!important;
-            box-shadow:0 8px 24px rgba(15,23,42,.12)!important;
-            backdrop-filter:blur(18px);
-            -webkit-backdrop-filter:blur(18px);
-        }
-        @media(max-width:700px){
-            .st-key-native_pdf_surface{right:14px!important;bottom:94px!important}
-        }
         </style>
         """,
         unsafe_allow_html=True,
@@ -226,8 +151,9 @@ def main():
     if "research_session" not in st.session_state:
         st.session_state.research_session = Session(shared_knowledge_base(SESSION_SCHEMA_VERSION))
 
-    native_pdf_controls()
     studio()
+    if st.session_state.get("_pdf_dialog_open"):
+        pdf_upload_dialog()
 
 
 if __name__ == "__main__":
