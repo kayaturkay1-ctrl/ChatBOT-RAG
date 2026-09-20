@@ -10,6 +10,7 @@ import os
 os.environ.setdefault("OMP_NUM_THREADS", os.getenv("E5_NUM_THREADS", "2"))
 os.environ.setdefault("MKL_NUM_THREADS", os.environ["OMP_NUM_THREADS"])
 os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
+os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
 import json
 import faiss
 import pymupdf as fitz
@@ -1450,7 +1451,9 @@ def pdf_guncelle(yeni_pdf):
         time.sleep(float(os.getenv("PDF_STATUS_DELAY","0")))
     
         # 1. Okuma İşlemi
+        extract_started = time.perf_counter()
         yeni_child_parcalar, yeni_child_to_parent_map, yeni_parent_hash_map, yeni_pdf_kaynaklari = pdf_okuyucu(yeni_pdf, kaynak_bilgisi=True)
+        profile = {"extract_seconds": time.perf_counter() - extract_started}
     
         adim_metni += "E5 modeliyle vektörleme hazırlanıyor...\n"
         yield adim_metni
@@ -1460,12 +1463,19 @@ def pdf_guncelle(yeni_pdf):
         yield adim_metni
     
         # 2. Vektör İşlemi
+        embed_started = time.perf_counter()
         kategori_metinleri = ["passage: " + metin for metin in yeni_child_parcalar]
         pdf_vektorleri = model.encode(kategori_metinleri, normalize_embeddings=True, convert_to_numpy=True)
+        profile["embedding_seconds"] = time.perf_counter() - embed_started
+        profile["embedding"] = dict(getattr(model, "last_metrics", {}))
     
+        index_started = time.perf_counter()
         vektor_boyutu = pdf_vektorleri.shape[1] 
         yeni_arama_motoru = faiss.IndexFlatIP(vektor_boyutu)
         yeni_arama_motoru.add(pdf_vektorleri)
+        del pdf_vektorleri
+        profile["faiss_seconds"] = time.perf_counter() - index_started
+        globals()["_ingest_profile"] = profile
     
         adim_metni += str(yeni_arama_motoru.ntotal) + " tane parçayı veritabanına attık\n"
         yield adim_metni
@@ -3302,6 +3312,8 @@ import bleach
 import numpy as np
 from markdown_it import MarkdownIt
 from PIL import Image
+from contextlib import nullcontext
+import importlib.util
 import engine
 
 PDF_LOCK = threading.RLock()
@@ -3312,79 +3324,94 @@ API_SLOTS = threading.BoundedSemaphore(max(1, int(os.getenv("MAX_API_CONCURRENCY
 # ============================================================
 # Sunucu process'inde tek model bulunur. Streamlit'teki bütün kullanıcılar aynı
 # modeli kullanır; kullanıcı başına model/process/Queue oluşturulmaz.
-#
-# Cloud'daki ONNX yolu sentence-transformers/Optimum'a bağlı değildir. Bu bilinçli:
-# sentence-transformers[onnx] 6.0.x ile optimum-onnx'in transformers aralıkları
-# çakışabildiği gibi, sentence-transformers Linux'ta PyTorch/CUDA paketlerini de
-# transitif olarak kurabilir. Doğrudan ONNX Runtime + HF tokenizer kullanmak hem
-# dependency graph'ını hem de runtime RAM'ini küçültür.
 DEFAULT_LOCAL_E5 = r"C:\Users\kayat\e5-modelim"
 E5_MODEL_PATH = os.getenv("E5_MODEL_PATH", "").strip()
-E5_BACKEND = os.getenv("E5_BACKEND", "torch").strip().lower() or "torch"
-if E5_BACKEND not in ("torch", "onnx"):
-    raise ValueError("E5_BACKEND yalnızca 'torch' veya 'onnx' olabilir.")
-
 if not E5_MODEL_PATH:
-    if Path(DEFAULT_LOCAL_E5).exists() and E5_BACKEND == "torch":
-        E5_MODEL_PATH = DEFAULT_LOCAL_E5
-    else:
-        default_name = ("onnx-community/multilingual-e5-base-ONNX"
-                        if E5_BACKEND == "onnx" else "intfloat/multilingual-e5-base")
-        E5_MODEL_PATH = os.getenv("E5_MODEL_NAME", default_name)
+    E5_MODEL_PATH = DEFAULT_LOCAL_E5 if Path(DEFAULT_LOCAL_E5).exists() else os.getenv("E5_MODEL_NAME", "intfloat/multilingual-e5-base")
+E5_BACKEND = os.getenv("E5_BACKEND", "auto").strip().lower()
+if E5_BACKEND == "auto":
+    E5_BACKEND = "torch" if importlib.util.find_spec("sentence_transformers") and importlib.util.find_spec("torch") else "onnx"
+if E5_BACKEND not in ("torch", "onnx"):
+    raise ValueError("E5_BACKEND torch veya onnx olmalıdır.")
+E5_THREADS = max(1, int(os.getenv("E5_NUM_THREADS", os.environ["OMP_NUM_THREADS"])))
+E5_DTYPE = os.getenv("E5_DTYPE", "float32").lower()
+E5_REVISION = os.getenv("E5_REVISION", "").strip() or None
+E5_ONNX_FILE = os.getenv("E5_ONNX_FILE", "onnx/model_quantized.onnx")
+_model_started = time.perf_counter()
 
-E5_ONNX_FILE = os.getenv("E5_ONNX_FILE", "onnx/model_quantized.onnx").strip()
-E5_TOKENIZER_NAME = os.getenv("E5_TOKENIZER_NAME", E5_MODEL_PATH).strip() or E5_MODEL_PATH
-E5_NUM_THREADS = max(1, int(os.getenv("E5_NUM_THREADS", os.environ.get("OMP_NUM_THREADS", "2"))))
-E5_INTEROP_THREADS = max(1, int(os.getenv("E5_INTEROP_THREADS", "1")))
 
-if E5_BACKEND == "onnx":
-    # Torch/SentenceTransformers hiç import edilmez. Community Cloud'da bu hem RAM'i
-    # hem de paket kurulumunu ciddi biçimde azaltır.
-    from huggingface_hub import hf_hub_download
-    import onnxruntime as ort
-    from transformers import AutoTokenizer
+class OnnxE5:
+    """E5 transformer çıktısına masked mean pooling ve L2 normalizasyon uygular."""
+    def __init__(self, path):
+        import onnxruntime as ort
+        ort.disable_telemetry_events()
+        from transformers import AutoTokenizer
+        from huggingface_hub import hf_hub_download
+        local = Path(path).is_dir()
+        model_file = str(Path(path) / E5_ONNX_FILE) if local else hf_hub_download(path, E5_ONNX_FILE, revision=E5_REVISION)
+        self.tokenizer = AutoTokenizer.from_pretrained(path, revision=E5_REVISION)
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = E5_THREADS
+        options.inter_op_num_threads = 1
+        options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+        options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+        self.session = ort.InferenceSession(model_file, sess_options=options, providers=["CPUExecutionProvider"])
+        self.inputs = {i.name: i.type for i in self.session.get_inputs()}
+        outputs = self.session.get_outputs()
+        self.output = next((o for o in outputs if o.name == "last_hidden_state"), outputs[0])
+        self.dimension = int(self.output.shape[-1])
 
-    E5_DEVICE = "cpu"
-    if Path(E5_MODEL_PATH).exists():
-        _e5_root = Path(E5_MODEL_PATH)
-        _E5_ONNX_PATH = (_e5_root / E5_ONNX_FILE).resolve()
-        if not _E5_ONNX_PATH.is_file():
-            raise FileNotFoundError(f"ONNX E5 dosyası bulunamadı: {_E5_ONNX_PATH}")
-    else:
-        _E5_ONNX_PATH = Path(hf_hub_download(repo_id=E5_MODEL_PATH, filename=E5_ONNX_FILE))
+    def get_sentence_embedding_dimension(self):
+        return self.dimension
 
-    print(f"E5 tokenizer yükleniyor: {E5_TOKENIZER_NAME}")
-    _E5_TOKENIZER = AutoTokenizer.from_pretrained(E5_TOKENIZER_NAME, use_fast=True)
+    def encode(self, texts, normalize_embeddings=False, **options):
+        unsupported = set(options) - {"batch_size", "show_progress_bar", "convert_to_numpy"}
+        if unsupported:
+            raise ValueError(f"ONNX için desteklenmeyen encode ayarları: {sorted(unsupported)}")
+        tokens = self.tokenizer(texts, padding=True, truncation=True, max_length=512, return_tensors="np")
+        feed = {}
+        for name, kind in self.inputs.items():
+            value = tokens.get(name)
+            if value is None and name == "token_type_ids":
+                value = np.zeros_like(tokens["input_ids"])
+            if value is None:
+                raise ValueError(f"ONNX model girdisi eksik: {name}")
+            feed[name] = np.asarray(value, dtype=np.int64 if kind == "tensor(int64)" else np.int32)
+        hidden = self.session.run([self.output.name], feed)[0]
+        if hidden.ndim == 3:
+            mask = tokens["attention_mask"].astype(np.float32)
+            vectors = np.einsum("bsh,bs->bh", hidden, mask, optimize=True) / np.maximum(mask.sum(axis=1, keepdims=True), 1)
+        else:
+            vectors = np.asarray(hidden, dtype=np.float32)
+        if normalize_embeddings:
+            vectors = vectors / np.maximum(np.linalg.norm(vectors, axis=1, keepdims=True), 1e-12)
+        return np.ascontiguousarray(vectors, dtype=np.float32)
 
-    so = ort.SessionOptions()
-    so.intra_op_num_threads = E5_NUM_THREADS
-    so.inter_op_num_threads = E5_INTEROP_THREADS
-    so.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
-    so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-    # Community Cloud'da peak/retained RAM'i düşük tut. Gerekirse env ile açılabilir.
-    so.enable_cpu_mem_arena = str(os.getenv("E5_ORT_CPU_ARENA", "1")).strip().lower() in {"1", "true", "yes", "on"}
-    so.enable_mem_pattern = str(os.getenv("E5_ORT_MEM_PATTERN", "1")).strip().lower() in {"1", "true", "yes", "on"}
 
-    print(f"E5 modeli yükleniyor: {E5_MODEL_PATH} · backend=onnxruntime-direct · file={E5_ONNX_FILE} · provider=CPUExecutionProvider")
-    _E5_MODEL = ort.InferenceSession(str(_E5_ONNX_PATH), sess_options=so, providers=["CPUExecutionProvider"])
-    _E5_INPUT_NAMES = {item.name for item in _E5_MODEL.get_inputs()}
-    _E5_OUTPUT_META = [(item.name, item.shape) for item in _E5_MODEL.get_outputs()]
-else:
-    # Yerel/GPU yolu eski davranışı korur.
+if E5_BACKEND == "torch":
     import torch
     from sentence_transformers import SentenceTransformer
-
     E5_DEVICE = os.getenv("E5_DEVICE", "").strip() or ("cuda" if torch.cuda.is_available() else "cpu")
-    torch.set_num_threads(E5_NUM_THREADS)
+    torch.set_num_threads(E5_THREADS)
     try:
-        torch.set_num_interop_threads(E5_INTEROP_THREADS)
+        torch.set_num_interop_threads(max(1, int(os.getenv("E5_INTEROP_THREADS", "1"))))
     except RuntimeError:
         pass  # Hot reload: PyTorch inter-op havuzu zaten başlatılmış olabilir.
-
-    print(f"E5 modeli yükleniyor: {E5_MODEL_PATH} · backend=torch · device={E5_DEVICE}")
-    _E5_MODEL = SentenceTransformer(E5_MODEL_PATH, device=E5_DEVICE)
+    _E5_MODEL = SentenceTransformer(E5_MODEL_PATH, device=E5_DEVICE, revision=E5_REVISION)
+    if E5_DTYPE not in ("float32", "float16", "bfloat16"):
+        raise ValueError("Geçersiz E5_DTYPE.")
+    if E5_DTYPE != "float32":
+        if not E5_DEVICE.startswith("cuda"):
+            raise ValueError("Yarım hassasiyet için CUDA kullanın; CPU için ONNX seçin.")
+        _E5_MODEL.to(dtype=getattr(torch, E5_DTYPE))
     _E5_MODEL.eval()
-
+else:
+    E5_DEVICE = "cpu"
+    if os.getenv("E5_DEVICE", "cpu") != "cpu":
+        raise ValueError("Bu ONNX profili CPU içindir; CUDA için E5_BACKEND=torch seçin.")
+    E5_MODEL_PATH = os.getenv("E5_ONNX_MODEL", "onnx-community/multilingual-e5-base-ONNX")
+    _E5_MODEL = OnnxE5(E5_MODEL_PATH)
+print(f"E5 modeli yüklendi: {E5_MODEL_PATH} · {E5_BACKEND}/{E5_DEVICE} · {time.perf_counter() - _model_started:.2f}s")
 _E5_LOCK = threading.Condition()
 _E5_WAITERS = deque()
 print("E5 modeli hazır.")
@@ -3460,70 +3487,24 @@ def embedding_turn(cancel=None):
 
 
 class DirectE5:
-    """Process-wide shared E5 facade; torch locally, direct ONNX Runtime in Cloud."""
+    """Tek model; eş metinleri bir kez hesapla, FAISS satır sırasını koru."""
     loaded = True
     device = E5_DEVICE
 
+    def __init__(self):
+        self.cache = OrderedDict()
+        self.cache_bytes = 0
+        self.cache_limit = max(0, int(os.getenv("E5_CACHE_MB", "32"))) * 1024 * 1024
+        self.cache_lock = threading.RLock()
+
     def get_sentence_embedding_dimension(self):
-        if E5_BACKEND == "torch":
-            try:
-                return int(_E5_MODEL.get_sentence_embedding_dimension())
-            except Exception:
-                return 768
-        # multilingual-e5-base is 768-d; keep this explicit so an empty encode does
-        # not need a warm-up inference.
-        return 768
+        try:
+            return int(_E5_MODEL.get_sentence_embedding_dimension())
+        except Exception:
+            return 768
 
-    @staticmethod
-    def _onnx_encode(batch_texts, normalize_embeddings=True):
-        encoded = _E5_TOKENIZER(
-            batch_texts,
-            max_length=512,
-            padding=True,
-            truncation=True,
-            return_tensors="np",
-        )
-        ort_inputs = {}
-        input_ids = np.asarray(encoded["input_ids"], dtype=np.int64)
-        for name in _E5_INPUT_NAMES:
-            if name in encoded:
-                ort_inputs[name] = np.asarray(encoded[name], dtype=np.int64)
-            elif name == "token_type_ids":
-                ort_inputs[name] = np.zeros_like(input_ids, dtype=np.int64)
-            else:
-                raise ValueError(f"ONNX E5 beklenmeyen input istiyor: {name}")
-
-        raw = _E5_MODEL.run(None, ort_inputs)
-        batch_n = len(batch_texts)
-        embedding = None
-
-        # Optimum-style feature extraction exports normally return
-        # last_hidden_state [B, T, 768]. Some sentence-embedding exports may already
-        # expose [B, 768], so support both without assuming output ordering names.
-        for value in raw:
-            arr = np.asarray(value)
-            if arr.ndim == 3 and arr.shape[0] == batch_n and arr.shape[-1] == 768:
-                mask = np.asarray(encoded["attention_mask"], dtype=np.float32)[..., None]
-                denom = np.maximum(mask.sum(axis=1), 1.0)
-                embedding = (arr.astype(np.float32, copy=False) * mask).sum(axis=1) / denom
-                break
-        if embedding is None:
-            for value in raw:
-                arr = np.asarray(value)
-                if arr.ndim == 2 and arr.shape[0] == batch_n and arr.shape[-1] == 768:
-                    embedding = arr.astype(np.float32, copy=False)
-                    break
-        if embedding is None:
-            shapes = [tuple(np.asarray(value).shape) for value in raw]
-            raise ValueError(f"ONNX E5 embedding çıktısı bulunamadı. Çıktılar: {shapes}; meta={_E5_OUTPUT_META}")
-
-        embedding = np.asarray(embedding, dtype=np.float32)
-        if normalize_embeddings:
-            norms = np.linalg.norm(embedding, axis=1, keepdims=True)
-            embedding = embedding / np.maximum(norms, np.finfo(np.float32).eps)
-        return np.ascontiguousarray(embedding, dtype=np.float32)
-
-    def encode(self, texts, progress=None, cancel=None, **kwargs):
+    def encode(self, texts, progress=None, cancel=None, metrics=None, **kwargs):
+        started = time.perf_counter()
         texts = [texts] if isinstance(texts, str) else list(texts)
         if not texts:
             return np.empty((0, self.get_sentence_embedding_dimension()), dtype=np.float32)
@@ -3533,37 +3514,90 @@ class DirectE5:
         options = dict(kwargs)
         options.setdefault("show_progress_bar", False)
         options["convert_to_numpy"] = True
-        normalize_embeddings = bool(options.get("normalize_embeddings", False))
-        batch_size = max(1, min(64, int(options.pop("batch_size", os.getenv("E5_BATCH_SIZE", "16")))))
-
-        output = None
-        encode_started = time.perf_counter()
-        for start in range(0, len(texts), batch_size):
-            batch = texts[start:start + batch_size]
-            batch_started = time.perf_counter()
-            with embedding_turn(cancel):
-                if E5_BACKEND == "torch":
-                    with torch.inference_mode():
-                        part = _E5_MODEL.encode(batch, batch_size=batch_size, **options)
+        default_batch = "64" if E5_DEVICE.startswith("cuda") else "16"
+        batch_size = max(1, min(256, int(options.pop("batch_size", os.getenv("E5_BATCH_SIZE", default_batch)))))
+        normalized = bool(options.get("normalize_embeddings", False))
+        cacheable = not (set(options) - {"normalize_embeddings", "show_progress_bar", "convert_to_numpy"})
+        stats = metrics if metrics is not None else {}
+        groups = {}
+        for row, text in enumerate(texts):
+            groups.setdefault(text, []).append(row)
+        stats.update(total=len(texts), unique=len(groups), duplicates=len(texts)-len(groups),
+                     cached=0, encoded=0, batches=0, queue_seconds=0.0, inference_seconds=0.0,
+                     backend=E5_BACKEND, device=E5_DEVICE, batch_size=batch_size, threads=E5_THREADS)
+        output = np.empty((len(texts), self.get_sentence_embedding_dimension()), dtype=np.float32)
+        missing, done = [], 0
+        with self.cache_lock:
+            for text, rows in groups.items():
+                key = (normalized, text)
+                vector = self.cache.get(key) if cacheable and text.startswith("passage: ") else None
+                if vector is None:
+                    missing.append(text)
                 else:
-                    part = self._onnx_encode(batch, normalize_embeddings=normalize_embeddings)
+                    self.cache.move_to_end(key)
+                    output[rows] = vector
+                    stats["cached"] += 1
+                    done += len(rows)
+        # Benzer uzunlukları aynı batch'e koymak padding maliyetini azaltır.
+        # Sıralama yalnız hesaplamaya aittir; sonuçlar orijinal child satırlarına yazılır.
+        missing.sort(key=len)
+
+        # Query tek elemanlıdır; PDF ingestion ise batch'lenir. Böylece global model
+        # RAM/GPU'da kalırken PDF ilerlemesi ve iptal kontrolü korunur.
+        # [D04] Batch listesi + concatenate aynı vektörleri iki büyük tamponda tutuyordu.
+        # İlk batch’te tek sonuç matrisi ayrılır; her batch kendi satır aralığına yazılır.
+        start = 0
+        while start < len(missing):
+            if cancel is not None and cancel.is_set():
+                raise IngestionCancelled("İşlem iptal edildi.")
+            batch = missing[start:start + batch_size]
+            queued = time.perf_counter()
+            try:
+                with embedding_turn(cancel):
+                    stats["queue_seconds"] += time.perf_counter() - queued
+                    inference_started = time.perf_counter()
+                    try:
+                        with torch.inference_mode() if E5_BACKEND == "torch" else nullcontext():
+                            part = _E5_MODEL.encode(batch, batch_size=len(batch), **options)
+                    finally:
+                        stats["inference_seconds"] += time.perf_counter() - inference_started
+            except RuntimeError as error:
+                if E5_BACKEND == "torch" and E5_DEVICE.startswith("cuda") and isinstance(error, torch.cuda.OutOfMemoryError) and batch_size > 1:
+                    batch_size = max(1, batch_size // 2)
+                    torch.cuda.empty_cache()
+                    continue
+                raise
             part = np.asarray(part, dtype=np.float32)
-            if part.ndim != 2 or part.shape[0] != len(batch):
+            if part.ndim != 2 or part.shape != (len(batch), output.shape[1]):
                 raise ValueError("Embedding çıktısının boyutu geçersiz.")
-            if output is None:
-                output = np.empty((len(texts), part.shape[1]), dtype=np.float32)
-            if part.shape[1] != output.shape[1]:
-                raise ValueError("Embedding boyutu batch'ler arasında değişti.")
-            output[start:start + len(part)] = part
+            with self.cache_lock:
+                for text, vector in zip(batch, part):
+                    output[groups[text]] = vector
+                    done += len(groups[text])
+                    if cacheable and text.startswith("passage: "):
+                        key = (normalized, text)
+                        cost = vector.nbytes + len(text.encode("utf-8")) + len(text) * 4 + 256
+                        if cost <= self.cache_limit:
+                            old = self.cache.pop(key, None)
+                            if old is not None:
+                                self.cache_bytes -= old.nbytes + len(text.encode("utf-8")) + len(text) * 4 + 256
+                            while self.cache and self.cache_bytes + cost > self.cache_limit:
+                                old_key, old_vector = self.cache.popitem(last=False)
+                                self.cache_bytes -= old_vector.nbytes + len(old_key[1].encode("utf-8")) + len(old_key[1]) * 4 + 256
+                            self.cache[key] = vector.copy()
+                            self.cache_bytes += cost
+            start += len(batch)
+            stats["encoded"] += len(batch)
+            stats["batches"] += 1
             if progress:
-                elapsed = time.perf_counter() - encode_started
-                progress("embedding", min(start + len(part), len(texts)), len(texts), elapsed)
-            batch_elapsed = time.perf_counter() - batch_started
-            if batch_elapsed >= 10:
-                print(f"E5 yavaş batch: {start + 1}-{start + len(part)}/{len(texts)} · {batch_elapsed:.1f}s", flush=True)
+                progress("embedding", done, len(texts), time.perf_counter() - started)
 
         if cancel is not None and cancel.is_set():
             raise IngestionCancelled("İşlem iptal edildi.")
+        stats["total_seconds"] = time.perf_counter() - started
+        stats["effective_batch_size"] = batch_size
+        if progress:
+            progress("embedding", len(texts), len(texts), stats["total_seconds"])
         return output
 
 
@@ -3575,6 +3609,7 @@ class BoundE5:
     def __init__(self, cancel_getter=None, progress_getter=None):
         self.cancel_getter = cancel_getter
         self.progress_getter = progress_getter
+        self.last_metrics = {}
 
     def get_sentence_embedding_dimension(self):
         return E5.get_sentence_embedding_dimension()
@@ -3582,7 +3617,8 @@ class BoundE5:
     def encode(self, texts, **kwargs):
         cancel = self.cancel_getter() if self.cancel_getter else None
         progress = self.progress_getter() if self.progress_getter else None
-        return E5.encode(texts, cancel=cancel, progress=progress, **kwargs)
+        self.last_metrics = {}
+        return E5.encode(texts, cancel=cancel, progress=progress, metrics=self.last_metrics, **kwargs)
 
 
 # ============================================================
@@ -3596,8 +3632,11 @@ class DocumentStore:
     başlatmalarda kalıcı olmayabileceğinden default.pdf her zaman güvenli fallback'tir.
     """
     MAX_BYTES = 160 * 1024 * 1024
-    _E5_FINGERPRINT = f"{E5_MODEL_PATH}|{E5_BACKEND}|direct-ort-v1|{E5_ONNX_FILE if E5_BACKEND == 'onnx' else E5_DEVICE}"
-    FORMAT = "e5-parent1000-child250-v3:" + hashlib.sha256(_E5_FINGERPRINT.encode()).hexdigest()[:16]
+    FORMAT = "e5-parent1000-child250-v2:" + hashlib.sha256(E5_MODEL_PATH.encode()).hexdigest()[:16]
+    # Aynı boyut, aynı vektör uzayı demek değildir: INT8/FP32 indeksleri karışmasın.
+    if E5_BACKEND != "torch" or E5_DTYPE != "float32" or E5_REVISION:
+        FORMAT = "e5-parent1000-child250-v3:" + hashlib.sha256(
+            json.dumps([E5_MODEL_PATH, E5_BACKEND, E5_DTYPE, E5_ONNX_FILE, E5_REVISION]).encode()).hexdigest()[:24]
 
     def __init__(self, root):
         self.root = Path(root).resolve()
@@ -4043,11 +4082,6 @@ class SharedKnowledgeBase:
                 job()
             success = True
         except Exception as exc:
-            # Cloud loglarında gerçek ingestion hatası görülebilsin; kullanıcıya
-            # gösterilen güvenli hata davranışı değişmez.
-            if not self.ingest_cancel.is_set():
-                import traceback
-                traceback.print_exc()
             cancelled = self.ingest_cancel.is_set()
             message = "PDF işlemi iptal edildi. Önceki ortak belge korundu." if cancelled else str(exc)
             with self.lock:
@@ -4079,8 +4113,13 @@ class SharedKnowledgeBase:
         with self.lock:
             self.status = message
             self.ingestion = {**(self.ingestion or {}), "stage": stage, "message": message, **values}
-            self.document = json.dumps({"phase": "updating", "ingestion": self.ingestion,
-                                        "document": self._active_document}, ensure_ascii=False)
+            # Belge haritası iş boyunca sabittir; batch başına yeniden JSON'a dökülmez.
+            job_id = self.ingestion.get("id")
+            if getattr(self, "_progress_job", None) != job_id or not getattr(self, "_progress_initialized", False):
+                self.document = json.dumps({"phase": "updating", "ingestion": self.ingestion,
+                                            "document": self._active_document}, ensure_ascii=False)
+                self._progress_job = job_id
+                self._progress_initialized = True
             self._touch()
 
     # [D24] Ara ilerleme güncellemelerini yaklaşık 100 ms’de bir birleştir.
@@ -4092,8 +4131,9 @@ class SharedKnowledgeBase:
             return
         self._last_embedding_progress = now
         self._progress(
-            f"E5 vektörleri hazırlanıyor: {done}/{total}",
+            f"E5 vektörleri hazırlanıyor: {done}/{total} · {elapsed:.1f} sn",
             stage="mapping", done=done, total=total, embedding_stage="embedding", elapsed=elapsed,
+            rate=round(done / elapsed, 2) if elapsed > 0 else 0,
         )
 
     def _candidate_from_cache(self, ns, path, viewer, meta=None):
@@ -4134,6 +4174,8 @@ class SharedKnowledgeBase:
             return None
 
     def _activate(self, ns, path, candidate, kind, save_global=False, save_default=False, refresh_scope=None):
+        finish_started = time.perf_counter()
+        profile = ns.setdefault("_ingest_profile", {})
         candidate["parents"] = dict(ns["pdf_parent_kaynaklari"])
         if candidate.pop("_cached_parent_sections", False):
             candidate["section_signature"] = (id(candidate["parents"]), len(candidate["parents"]))
@@ -4143,6 +4185,8 @@ class SharedKnowledgeBase:
             registry["initialized"] = True
 
         viewer = ns["ui_pdf_descriptor"](candidate)
+        profile["mapping_seconds"] = time.perf_counter() - finish_started
+        prompts_started = time.perf_counter()
         summary = ns.get("_saved_document_summary")
         cached = summary.get("prompts") if isinstance(summary, dict) else None
         valid = (isinstance(cached, list) and 1 <= len(cached) <= 3
@@ -4166,6 +4210,7 @@ class SharedKnowledgeBase:
                     "label": "Belgenin ana konusu nedir?",
                     "prompt": "Bu belgenin ana konusu nedir? Belgedeki bilgilere dayanarak kısaca açıkla.",
                 }]
+        profile["prompts_seconds"] = time.perf_counter() - prompts_started
         name = ns.get("aktif_pdf_adi") or candidate.get("name", "")
         document = {
             "revision": uuid.uuid4().hex, "viewer": viewer, "name": name,
@@ -4178,6 +4223,7 @@ class SharedKnowledgeBase:
         ns["_saved_viewer"] = {k: v for k, v in viewer.items() if k != "id"} if isinstance(viewer, dict) else None
         self._check_ingestion()
 
+        save_started = time.perf_counter()
         if self.store and (save_global or save_default):
             self._progress("Ortak indeks diske kaydediliyor…", "saving", cancellable=False)
             if save_default:
@@ -4198,13 +4244,18 @@ class SharedKnowledgeBase:
 
         self._check_ingestion()
         old = None
+        profile["save_seconds"] = time.perf_counter() - save_started
+        profile["finalize_seconds"] = time.perf_counter() - finish_started
+        if ns.get("_ingest_started") is not None:
+            profile["total_seconds"] = time.perf_counter() - ns["_ingest_started"]
+        print("[PDF PERF] " + json.dumps(profile, ensure_ascii=False))
         with self.lock:
             old = self.ns
             self.ns = ns
             self._active_document = document
             self.active_kind = kind
             self.active_name = ns["aktif_pdf_adi"]
-            self.ingestion = {**(self.ingestion or {}), "stage": "ready", "message": "Hazır", "document": viewer, "cancellable": False}
+            self.ingestion = {**(self.ingestion or {}), "stage": "ready", "message": "Hazır", "document": viewer, "cancellable": False, "profile": profile}
             self.status = "Hazır."
             self.document = json.dumps({"phase": "complete", "ingestion": self.ingestion, "document": document}, ensure_ascii=False)
             self.storage_ready = True
@@ -4216,12 +4267,34 @@ class SharedKnowledgeBase:
         ingest_encoder = BoundE5(cancel_getter=lambda: self.ingest_cancel, progress_getter=lambda: self._embedding_progress)
         ns = self._new_namespace(ingest_encoder)
         ns["_ingest_cancel"] = self.ingest_cancel
+        ns["_ingest_started"] = time.perf_counter()
         activated = False
         try:
             source = Path(source_path)
             safe_name = Path(source.name.replace("\\", "/")).name
             target = Path(ns["index_dosyasi"]).parent / safe_name
             shutil.copyfile(source, target)
+
+            digest = hashlib.sha256()
+            with target.open("rb") as handle:
+                for block in iter(lambda: handle.read(1024 * 1024), b""):
+                    self._check_ingestion()
+                    digest.update(block)
+            ns["_pdf_digest"] = digest.hexdigest()
+            current = self.ns
+            if current.get("_pdf_digest") == ns["_pdf_digest"] and current["arama_motoru"].ntotal:
+                # Yalnız byte-byte aynı aktif PDF: indeks/haritalar immutable paylaşılır.
+                # Yeni dosya/registry ayrı kalır; eski sohbet lease'i dosyasını kaybetmez.
+                for field in ("arama_motoru", "child_parcalar", "child_to_parent_map", "parent_hash_map", "pdf_parent_kaynaklari", "_saved_document_summary", "_saved_viewer"):
+                    ns[field] = current.get(field)
+                ns["aktif_pdf_adi"] = safe_name
+                candidate = self._candidate_from_cache(ns, target, ns.get("_saved_viewer"))
+                if candidate is not None:
+                    ns["model"] = E5
+                    ns["_ingest_profile"] = {"reused_active_pdf": True, "embedding_seconds": 0.0, "embedding": {"encoded": 0}}
+                    self._activate(ns, str(target), candidate, kind, save_global=save_global, save_default=(kind == "default"))
+                    activated = True
+                    return
 
             self._progress("PDF metni okunuyor…", "extracting", name=safe_name)
             with PDF_LOCK, engine.fitz.open(target) as pdf:
@@ -4239,15 +4312,11 @@ class SharedKnowledgeBase:
             else:
                 raise RuntimeError("PDF işlemi tamamlanmadan sona erdi.")
 
+            preview_started = time.perf_counter()
             candidate = ns["ui_pdf_register"](str(target))
+            ns.setdefault("_ingest_profile", {})["preview_seconds"] = time.perf_counter() - preview_started
             ns["model"] = E5
-            # Community Cloud gibi ephemeral dosya sistemlerinde kullanıcı yüklediği
-            # indeksin ZIP kopyasını yazmak zorunlu değildir ve peak RAM/disk I/O'yu
-            # artırır. Varsayılan davranış geriye uyumludur (1 = kaydet). Yalnız
-            # uploaded PDF için kapatılabilir; default PDF cache davranışı değişmez.
-            persist_uploaded = str(os.getenv("PERSIST_UPLOADED_INDEX", "1")).strip().lower() not in {"0", "false", "no", "off"}
-            effective_save_global = bool(save_global and (kind != "uploaded" or persist_uploaded))
-            self._activate(ns, str(target), candidate, kind, save_global=effective_save_global, save_default=(kind == "default"))
+            self._activate(ns, str(target), candidate, kind, save_global=save_global, save_default=(kind == "default"))
             activated = True
         finally:
             if not activated:
@@ -4273,6 +4342,7 @@ class SharedKnowledgeBase:
                 raise ValueError("Kayıtlı PDF adı geçersiz.")
             path = Path(ns["index_dosyasi"]).parent / name
             path.write_bytes(saved["pdf"])
+            ns["_pdf_digest"] = hashlib.sha256(saved["pdf"]).hexdigest()
             ns["arama_motoru"] = engine.faiss.deserialize_index(np.frombuffer(saved["index"], dtype=np.uint8))
             ns["child_parcalar"] = meta["child_parcalar"]
             ns["aktif_pdf_adi"] = name
@@ -4451,6 +4521,7 @@ class Session:
                 "error": self.error,
                 "pdf_result": self.pdf_result,
                 "configured": self.configured,
+                "native_pdf_upload": True,
                 "storage_ready": shared["storage_ready"],
                 "storage_warning": shared["storage_warning"],
                 "default_available": shared["default_available"],
@@ -4552,6 +4623,8 @@ class Session:
         if self.busy:
             raise ValueError("Mevcut işlemin tamamlanmasını bekleyin.")
 
+        if action == "open_pdf_upload":
+            return
         if action == "reset_pdf":
             if self.uploads:
                 raise ValueError("Dosya aktarımının tamamlanmasını bekleyin.")
@@ -4572,11 +4645,11 @@ class Session:
             name = Path(str(command.get("name", "")).replace("\\", "/")).name
             size = int(command.get("size", 0))
             suffix = Path(name).suffix.lower()
-            # Custom component transport is photo-only. PDF bytes never enter
-            # this command channel; Streamlit st.file_uploader owns PDF transport.
-            if kind != "photo" or not name or not 0 < size <= 20 * 1024 * 1024:
-                raise ValueError("Geçersiz fotoğraf yüklemesi.")
-            if suffix not in (".jpg", ".jpeg", ".png", ".webp", ".gif"):
+            if kind not in ("pdf", "photo") or not name or not 0 < size <= 20 * 1024 * 1024:
+                raise ValueError("Dosya en fazla 20 MB olmalıdır.")
+            if kind == "pdf" and suffix != ".pdf":
+                raise ValueError("Yalnızca PDF yükleyebilirsiniz.")
+            if kind == "photo" and suffix not in (".jpg", ".jpeg", ".png", ".webp", ".gif"):
                 raise ValueError("Dosya türü desteklenmiyor.")
             if self.uploads:
                 raise ValueError("Önceki dosyanın yüklenmesini bekleyin.")
@@ -4594,9 +4667,7 @@ class Session:
             encoded = command.get("chunk", "")
             if not item:
                 raise ValueError("Yükleme oturumu bulunamadı.")
-            # Bu eski komut kanalı yalnız fotoğraf içindir. PDF yükleme native
-            # Streamlit uploader üzerinden server'a doğrudan gelir.
-            if not isinstance(encoded, str) or len(encoded) > 3 * 1024 * 1024:
+            if not isinstance(encoded, str) or len(encoded) > 900000:
                 raise ValueError("Dosya parçası çok büyük.")
             data = base64.b64decode(encoded, validate=True)
             if int(command.get("offset", -1)) != item["offset"] or item["offset"] + len(data) > item["size"]:
@@ -4624,52 +4695,32 @@ class Session:
             return
         raise ValueError("Bilinmeyen işlem.")
 
-    def start_native_pdf_upload(self, name, stream, size):
-        """Start the existing shared-PDF ingestion from a native Streamlit upload.
-
-        Only transport changes: st.file_uploader has already transferred the bytes
-        to the server. We stage them in this session's temporary directory, then
-        SharedKnowledgeBase.start_ingest() performs its existing synchronous copy
-        into shared storage before launching the unchanged background ingestion job.
-        """
-        safe_name = Path(str(name or "").replace("\\", "/")).name
-        size = int(size or 0)
-        if not safe_name or Path(safe_name).suffix.lower() != ".pdf":
-            raise ValueError("Yalnızca PDF yükleyebilirsiniz.")
-        if not 0 < size <= 20 * 1024 * 1024:
-            raise ValueError("Dosya en fazla 20 MB olabilir.")
+    def start_native_pdf_upload(self, uploaded):
+        """Streamlit'in binary aktarımını mevcut ortak ingestion akışına bağlar."""
+        name = Path(str(uploaded.name).replace("\\", "/")).name
+        size = int(uploaded.size)
+        if not name.lower().endswith(".pdf") or not 0 < size <= 20 * 1024 * 1024:
+            raise ValueError("20 MB veya daha küçük bir PDF seçin.")
         with self.lock:
-            if self.closed:
-                raise ValueError("Oturum kapatıldı.")
-            if self.busy or self.uploads:
+            if self.closed or self.busy or self.uploads:
                 raise ValueError("Mevcut işlemin tamamlanmasını bekleyin.")
-
-        directory = self.folder / uuid.uuid4().hex
-        directory.mkdir()
-        path = directory / safe_name
-        try:
-            try:
-                stream.seek(0)
-            except Exception:
-                pass
-            written = 0
-            with path.open("wb") as handle:
-                while True:
-                    chunk = stream.read(1024 * 1024)
-                    if not chunk:
-                        break
-                    written += len(chunk)
-                    if written > 20 * 1024 * 1024:
-                        raise ValueError("Dosya en fazla 20 MB olabilir.")
-                    handle.write(chunk)
-            if written != size:
-                raise ValueError("PDF aktarımı eksik tamamlandı.")
-
-            # start_ingest copies the file into the shared incoming directory before
-            # it returns, so this per-session staging file can be deleted immediately.
-            self.knowledge.start_ingest(str(path), self, kind="uploaded")
-        finally:
-            self._remove_upload(path)
+            with tempfile.TemporaryDirectory(dir=self.folder, prefix="native-pdf-") as folder:
+                path = Path(folder) / name
+                uploaded.seek(0)
+                count = 0
+                with path.open("wb") as handle:
+                    while True:
+                        block = uploaded.read(min(1024 * 1024, size - count + 1))
+                        if not block:
+                            break
+                        count += len(block)
+                        if count > size:
+                            raise ValueError("PDF boyutu uyuşmuyor.")
+                        handle.write(block)
+                if count != size:
+                    raise ValueError("PDF aktarımı eksik.")
+                self.knowledge.start_ingest(path, self, kind="uploaded")
+            self.touch()
 
     def _remove_upload(self, path):
         path = Path(path)
@@ -4719,11 +4770,17 @@ class Session:
                     if not self.closed:
                         self.photo, self.photo_preview, self.photo_manifest = path, preview, manifest
                         adopted = True
+            else:
+                with self.lock:
+                    if self.closed:
+                        return
+                self.knowledge.start_ingest(path, self, kind="uploaded")
         except Exception as exc:
             with self.lock:
                 self.error = {"id": command_id, "message": str(exc)}
-                self.photo_manifest = json.dumps({"id": uuid.uuid4().hex, "ready": False,
-                    "name": item["path"].name, "error": str(exc)}, ensure_ascii=False)
+                if item["kind"] == "photo":
+                    self.photo_manifest = json.dumps({"id": uuid.uuid4().hex, "ready": False,
+                        "name": item["path"].name, "error": str(exc)}, ensure_ascii=False)
         finally:
             with self.lock:
                 if not adopted:
