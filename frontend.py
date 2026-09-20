@@ -5,7 +5,7 @@ from pathlib import Path
 # CSS tasarımı korundu; animasyon/GPU etkisi gerçek tarayıcı profilinde ayrıca ölçülmelidir.
 ASSETS = {
 'base.css': """/* Widget kutu modeli artık uygulamaya aittir. */
-*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:var(--material-canvas,#fafbfc);color:var(--apple-text,#1d1d1f)}button,input,textarea,select{font:inherit;color:inherit}button{cursor:pointer;border:0;background:transparent}button:disabled{cursor:default}textarea{width:100%;resize:none;border:1px solid var(--apple-border);border-radius:16px;padding:12px;background:var(--apple-surface)}.row{display:flex;gap:16px;min-width:0}.column{display:flex;flex-direction:column;gap:16px;min-width:0}.block{min-width:0;position:relative}.research-app{display:flex;flex-direction:column;gap:24px}p{margin:0 0 1em}p:last-child{margin-bottom:0}.message-row{display:flex;flex-direction:column;align-items:stretch;padding:14px 0}.message{min-width:0}.bot-row .message-content{line-height:1.7}.message-content ul,.message-content ol{padding-left:24px}.message-content table{border-collapse:collapse;width:100%;margin:12px 0}.message-content th,.message-content td{padding:10px 12px;border:1px solid var(--apple-border);text-align:left}.message-content pre{overflow:auto;padding:14px;background:rgba(125,135,150,.08);border-radius:12px}.message-content code{font-family:ui-monospace,monospace;font-size:.9em}.message-content :not(pre)>code{background:rgba(125,135,150,.08);padding:2px 4px;border-radius:4px}.message-content a{color:var(--apple-blue)}.upload-drop{height:100%;width:100%;display:flex;gap:16px;flex-direction:column;align-items:center;justify-content:center;position:relative;cursor:pointer}.upload-drop small{font-size:11px;color:var(--apple-tertiary);font-weight:500}.upload-drop:disabled{opacity:.55;cursor:default}.upload-drop input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%;height:100%}.upload-icon{font-size:36px;color:#0071e3}.bubble-wrap{height:100%;overflow:auto;min-height:0;padding:14px 20px;overscroll-behavior:contain}.placeholder-content{align-items:center}.placeholder{display:flex;align-items:center;justify-content:center}.message-image{max-width:min(320px,100%);max-height:240px;object-fit:contain;border-radius:16px;margin-bottom:8px}
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:var(--material-canvas,#fafbfc);color:var(--apple-text,#1d1d1f)}button,input,textarea,select{font:inherit;color:inherit}button{cursor:pointer;border:0;background:transparent}button:disabled{cursor:default}textarea{width:100%;resize:none;border:1px solid var(--apple-border);border-radius:16px;padding:12px;background:var(--apple-surface)}.row{display:flex;gap:16px;min-width:0}.column{display:flex;flex-direction:column;gap:16px;min-width:0}.block{min-width:0;position:relative}.research-app{display:flex;flex-direction:column;gap:24px}p{margin:0 0 1em}p:last-child{margin-bottom:0}.message-row{display:flex;flex-direction:column;align-items:stretch;padding:14px 0}.message{min-width:0}.bot-row .message-content{line-height:1.7}.message-content ul,.message-content ol{padding-left:24px}.message-content table{border-collapse:collapse;width:100%;margin:12px 0}.message-content th,.message-content td{padding:10px 12px;border:1px solid var(--apple-border);text-align:left}.message-content pre{overflow:auto;padding:14px;background:rgba(125,135,150,.08);border-radius:12px}.message-content code{font-family:ui-monospace,monospace;font-size:.9em}.message-content :not(pre)>code{background:rgba(125,135,150,.08);padding:2px 4px;border-radius:4px}.message-content a{color:var(--apple-blue)}.upload-drop{height:100%;width:100%;display:flex;gap:16px;flex-direction:column;align-items:center;justify-content:center;position:relative;cursor:pointer}.upload-drop input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%;height:100%}.upload-icon{font-size:36px;color:#0071e3}.bubble-wrap{height:100%;overflow:auto;min-height:0;padding:14px 20px;overscroll-behavior:contain}.placeholder-content{align-items:center}.placeholder{display:flex;align-items:center;justify-content:center}.message-image{max-width:min(320px,100%);max-height:240px;object-fit:contain;border-radius:16px;margin-bottom:8px}
 """,
 'bridge.js': """/* Resmî Streamlit component protokolü. Tek sunucu; komutlar ACK ile yalnızca bir kez işlenir.
  * Sabit mesaj düğümleri kaynak atıflarını, taslağı ve focus'u her rerun'da korur.
@@ -13,7 +13,7 @@ ASSETS = {
 (()=>{'use strict';
 const $=s=>document.querySelector(s),ui=()=>window.researchFrontend,uid=()=>crypto.randomUUID();
 let ready=false,flight=null,queue=[],pendingRender=null,rendering=false,resyncing=false,latest=null,revision=-1,reset='',photo='',doc='',runtime='',lastError='',lastPdf='',lastHeight=0,sending=false,uploading=false;
-let lastSelectedPdfId='',renderedRows=null;
+let lastSelectedPdfId='',renderedRows=null,lastIngestion=null;
 let descriptorRaw=null,descriptor=null,composerPdfId='';
 // DÜZELTME [D33]: sunucu ACK'si gelmeden ilk karede soru ve bekleme durumu gösterilir.
 // Geçici satırlar sunucu geçmişine yazılmaz; command_id ile tek kez uzlaştırılır.
@@ -113,10 +113,13 @@ const render=async data=>{
  const nextRuntime=pendingRuntime()||data.runtime;
  if(nextRuntime!==runtime){runtime=nextRuntime;field('#apple-runtime-state',nextRuntime?.phase?nextRuntime:{id:'idle-'+data.reset_id,phase:'ready'},'apple-runtime-update');}
  if(data.document!==doc){doc=data.document;field('#apple-document-state',doc,'apple-document-update');}
+ if(data.native_pdf_upload){const label=$('#apple-pdf-upload .upload-drop span:last-child');if(label&&label.textContent!=='PDF yükle / değiştir')label.textContent='PDF yükle / değiştir';}
+ if(data.ingestion!==lastIngestion){lastIngestion=data.ingestion;ui()?.ingestion?.(data.ingestion);diagnostics.lastPdf=data.ingestion?.profile||diagnostics.lastPdf;}
  if(data.photo!==photo){photo=data.photo;field('#apple-photo-state',photo,'apple-photo-update');}
  $('#apple-update-status textarea').value=data.status||'';if($('#request-log').value!==data.request_log)$('#request-log').value=data.request_log||'';
  if($('#token-card')._html!==data.token_card){$('#token-card').innerHTML=data.token_card||'';$('#token-card')._html=data.token_card;}
  setDisabled('.gonder-butonu',Boolean(pendingSend)||Boolean(data.busy)||!data.storage_ready);
+ setDisabled('#apple-pdf-upload input',Boolean(pendingSend)||Boolean(data.busy)||!data.storage_ready);
  setDisabled('#apple-photo-upload input',Boolean(pendingSend)||Boolean(data.busy)||!data.storage_ready);
  ui()?.uploadBusy(data.busy==='upload');
  setDisabled('#apple-reset-pdf',Boolean(pendingSend)||Boolean(data.busy)||!data.storage_ready||!data.default_available);
@@ -124,7 +127,7 @@ const render=async data=>{
  if(data.storage_warning && data.storage_warning!==lastError){lastError=data.storage_warning;error(data.storage_warning);}
  // [D44] Veritabanı kartı da yalnız bu oturumdaki başarılı seçimi gösterir.
  // Varsayılan/kayıttan açılan PDF seçilmiş sayılmaz; kimlik değişmeden X ile kapatılan kartı yeniden açma.
- if((selectedPdf?.id||'')!==lastSelectedPdfId)lastSelectedPdfId=selectedPdf?.id||'';
+ if((selectedPdf?.id||'')!==lastSelectedPdfId){lastSelectedPdfId=selectedPdf?.id||'';const preview=$('#apple-pdf-upload .file-preview');preview.hidden=!selectedPdf;preview.querySelector('.stem').textContent=selectedPdf?.name||'';preview.querySelector('.ext').textContent='';}
  const card=$('#ai-ingestion-card');
  if(card){
   let cancel=$('#apple-ingestion-cancel');if(!cancel){cancel=document.createElement('button');cancel.id='apple-ingestion-cancel';cancel.type='button';cancel.textContent='İptal';cancel.addEventListener('click',()=>{cancel.disabled=true;command('stop').catch(e=>error(e.message));});card.append(cancel);}
@@ -180,7 +183,7 @@ $('.gonder-butonu').addEventListener('click',async()=>{
  ]};
  diagnostics.lastSend={command_id:id,accepted:false,feedback_frame_ms:null,ack_ms:null,dispatch_ms:null};
  paint([...(latest.rows||[]),...pendingSend.rows]);renderedRows=null;
- for(const selector of ['.gonder-butonu','#apple-photo-upload input','#apple-reset-pdf'])setDisabled(selector,true);
+ for(const selector of ['.gonder-butonu','#apple-pdf-upload input','#apple-photo-upload input','#apple-reset-pdf'])setDisabled(selector,true);
  field('#apple-runtime-state',pendingRuntime(),'apple-runtime-update');runtime=null;ui()?.refresh();
  // ÖLÇÜM: İlk rAF callback zamanı; gerçek ekran boyama/FPS ölçümü değildir.
  requestAnimationFrame(()=>{if(diagnostics.lastSend?.command_id===id)diagnostics.lastSend.feedback_frame_ms=Math.round(performance.now()-started);});
@@ -201,27 +204,21 @@ $('#apple-photo-clear').addEventListener('click',()=>command('photo_clear').catc
 $('#memory').addEventListener('change',()=>{const a=$('#advanced-memory');a.disabled=!$('#memory').checked;if(a.disabled)a.checked=false;});
 $('#apple-model-controls').addEventListener('change',()=>$('.apple-topbar-model').textContent=$('#apple-model-controls input:checked').value==='1'?'GPT-5.6 Luna':'GPT-4o-mini');
 $('.mesaj-kutusu textarea').addEventListener('input',e=>{e.target.style.height='auto';e.target.style.height=Math.min(160,e.target.scrollHeight)+'px';});
-const uploadPhoto=async file=>{
+const upload=async(file,kind)=>{
+ if(kind==='pdf'&&latest?.native_pdf_upload){window.researchOpenPdfUpload();return;}
  if(uploading||pendingSend||latest?.busy)return error('Mevcut işlemin tamamlanmasını bekleyin.');uploading=true;const upload_id=uid();
- try{
-  if(file.size>20*1024*1024)throw new Error('Dosya en fazla 20 MB olabilir.');
-  await command('upload_begin',{upload_id,name:file.name,size:file.size,kind:'photo'});
-  const step=1024*1024;
-  for(let offset=0;offset<file.size;offset+=step){
-   const bytes=new Uint8Array(await file.slice(offset,offset+step).arrayBuffer());let raw='';
-   for(let i=0;i<bytes.length;i+=8192)raw+=String.fromCharCode(...bytes.subarray(i,i+8192));
-   await command('upload_chunk',{upload_id,offset,chunk:btoa(raw)});
-  }
-  await command('upload_finish',{upload_id});
- }
- catch(e){
-  await command('upload_abort',{upload_id}).catch(()=>{});
-  field('#apple-photo-state',{id:uid(),name:file.name,ready:false,error:e.message},'apple-photo-update');
-  error(e.message);
- }
- finally{uploading=false;const input=$('#apple-photo-upload input');if(input)input.value='';}
+ try{if(file.size>20*1024*1024)throw new Error('Dosya en fazla 20 MB olabilir.');await command('upload_begin',{upload_id,name:file.name,size:file.size,kind});
+ const step=512*1024;for(let offset=0;offset<file.size;offset+=step){const bytes=new Uint8Array(await file.slice(offset,offset+step).arrayBuffer());let raw='';for(let i=0;i<bytes.length;i+=8192)raw+=String.fromCharCode(...bytes.subarray(i,i+8192));await command('upload_chunk',{upload_id,offset,chunk:btoa(raw)});}
+ // [D44] Yükleme ACK'si PDF'nin başarıyla işlendiği anlamına gelmez; kartı başarılı belge reset'i açar.
+ await command('upload_finish',{upload_id});}
+ catch(e){await command('upload_abort',{upload_id}).catch(()=>{});if(kind==='photo')field('#apple-photo-state',{id:uid(),name:file.name,ready:false,error:e.message},'apple-photo-update');else field('#apple-document-state',{phase:'error',ingestion:{id:upload_id,name:file.name,stage:'error'}},'apple-document-update');error(e.message);}
+ finally{uploading=false;$(kind==='pdf'?'#apple-pdf-upload input':'#apple-photo-upload input').value='';}
 };
-$('#apple-photo-upload input').addEventListener('change',e=>{if(e.target.files[0])uploadPhoto(e.target.files[0]);});
+window.researchOpenPdfUpload=()=>{if(!latest?.native_pdf_upload)return false;if(pendingSend||latest?.busy||!latest?.storage_ready){error('Mevcut işlemin tamamlanmasını bekleyin.');return true;}command('open_pdf_upload').catch(e=>error(e.message));return true;};
+$('#apple-pdf-upload input').addEventListener('click',e=>{if(latest?.native_pdf_upload){e.preventDefault();e.stopImmediatePropagation();window.researchOpenPdfUpload();}},true);
+$('#apple-pdf-upload input').addEventListener('change',e=>{if(e.target.files[0])upload(e.target.files[0],'pdf');});
+$('#apple-photo-upload input').addEventListener('change',e=>{if(e.target.files[0])upload(e.target.files[0],'photo');});
+$('#pdf-selection-clear').addEventListener('click',()=>{$('#apple-pdf-upload input').value='';$('#apple-pdf-upload .file-preview').hidden=true;$('#apple-pdf-upload .stem').textContent='';ui()?.refresh();});
 addEventListener('resize',height);try{parent.visualViewport?.addEventListener('resize',height);}catch(_){}
 // Yeniden iletim aynı iş ID'sini kullanır. Ağ kesintisi işlemi iki kez başlatamaz.
 setInterval(()=>{if(!flight)return;if(Date.now()-flight.started>45000){const f=flight;flight=null;const e=new Error('Sunucu yanıtı gecikti. Gönderim durumu kontrol ediliyor.');e.unknownOutcome=true;f.reject(e);pump();return;}if(Date.now()-flight.sent>1800)transmit();},600);
@@ -270,7 +267,7 @@ post('streamlit:componentReady',{apiVersion:1});height();
                     </div>
                 </div>
                 <div class="apple-command-list">
-                    
+                    <button class="apple-command-item" data-command="pdf"><span class="apple-command-icon">▱</span><span class="apple-command-label">PDF değiştir</span><span class="apple-command-hint">Dosya seç</span></button>
                     <button class="apple-command-item" data-command="clear"><span class="apple-command-icon">⌫</span><span class="apple-command-label">Sohbeti temizle</span><span class="apple-command-hint">Yeni başlangıç</span></button>
                     <button class="apple-command-item" data-command="memory"><span class="apple-command-icon">◉</span><span class="apple-command-label">Hafızayı aç / kapat</span><span class="apple-command-hint">Son mesajlar</span></button>
                     <button class="apple-command-item" data-command="detail"><span class="apple-command-icon">≡</span><span class="apple-command-label">Detay seviyesini değiştir</span><span class="apple-command-hint">İdeal / Detaylı</span></button>
@@ -285,7 +282,7 @@ post('streamlit:componentReady',{apiVersion:1});height();
 <button id="apple-pdf-view-submit" class="transport-field">PDF sayfasını getir</button><div id="apple-photo-upload" class="transport-field"><input type="file" accept="image/jpeg,image/png,image/webp,image/gif"></div><button id="apple-photo-clear" class="transport-field">Fotoğrafı kaldır</button>
 <div id="apple-mode-controls"><label><input type="radio" name="apple-mode-controls" value="0" checked>Kullanıcı</label><label><input type="radio" name="apple-mode-controls" value="1" >Geliştirici</label></div>
 <div id="apple-user-home" class="row apple-main-row apple-home-collapsed"><section class="column apple-chat-column">
-<div id="apple-chat" class="chatbot block" data-testid="chatbot"><button class="transport-field" id="native-clear" aria-label="Sohbeti temizle">Temizle</button><div class="bubble-wrap" role="log" aria-label="Sohbet"><div class="placeholder-content"><div class="placeholder"><div class="apple-empty-state"><div class="apple-intelligence-orb"><span></span></div><strong>Bir PDF ekleyerek başlayın</strong><div class="apple-empty-native-hint">Sağdaki native PDF yükleme düğmesini kullanın.</div></div></div></div></div></div>
+<div id="apple-chat" class="chatbot block" data-testid="chatbot"><button class="transport-field" id="native-clear" aria-label="Sohbeti temizle">Temizle</button><div class="bubble-wrap" role="log" aria-label="Sohbet"><div class="placeholder-content"><div class="placeholder"><div class="apple-empty-state"><div class="apple-intelligence-orb"><span></span></div><strong>Bir PDF ekleyerek başlayın</strong><div class="apple-example-prompts"><button class="apple-example-chip" data-empty-action="upload">PDF ekle</button></div></div></div></div></div></div>
 <div id="apple-composer" class="row chatgpt-composer"><button class="composer-plus" type="button" aria-label="Dosya ekle">＋</button><div class="mesaj-kutusu block"><textarea rows="2" placeholder="Mesajınızı yazın..." aria-label="Mesajınızı yazın"></textarea></div>
 <div id="apple-model-controls"><label><input type="radio" name="apple-model-controls" value="1" checked>GPT-5.6 Luna</label><label><input type="radio" name="apple-model-controls" value="0" >GPT-4o-mini</label></div><div id="apple-detail-controls"><label><input type="radio" name="apple-detail-controls" value="İdeal" checked>İdeal</label><label><input type="radio" name="apple-detail-controls" value="Detaylı" >Detaylı</label><label><input type="radio" name="apple-detail-controls" value="Çok Detaylı" >Çok Detaylı</label></div>
 <div class="block" id="apple-reasoning-widget"><button type="button" id="apple-settings-trigger" aria-haspopup="dialog" aria-expanded="false" aria-controls="apple-settings-popover" aria-label="Model ve detay ayarları">
@@ -307,21 +304,22 @@ post('streamlit:componentReady',{apiVersion:1});height();
 </div>
 </div><button class="gonder-butonu" type="button" aria-label="Gönder">↑</button><button id="apple-stop" type="button">Durdur</button><div id="apple-send-visual"><svg id="apple-send-shape" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 11 L12 5 L18 11 M12 5 L12 12 L12 19"/></svg></div><div id="apple-attachment-slot"><div id="apple-composer-attachment" hidden><span class="ai-file-icon">PDF</span><div><strong></strong><small>Belge seçildi</small></div></div></div></div></section>
 <aside id="apple-inspector-panel" class="column apple-inspector"><div id="apple-developer-title" class="apple-developer-heading">Geliştirici Modu</div><div class="row"><div class="apple-switch block"><label><input id="memory" type="checkbox" checked><span>🧠 Sohbet Hafızası</span></label><p>Son 10 mesajı hatırlar.</p></div><div class="apple-switch block"><label><input id="advanced-memory" type="checkbox" checked><span>⚡ Gelişmiş Hafıza</span></label><p>Özetlemeden tam iletir.</p></div></div>
-<div id="apple-data-controls" class="column"><div id="apple-pdf-heading" class="apple-section-header"><strong>PDF Veritabanı</strong><span>PDF yükleme yalnız Streamlit native uploader üzerinden yapılır.</span></div><div id="apple-update-heading" class="apple-section-header"><strong>Güncelleme Durumu</strong><span>Okuma, vektörleştirme ve kayıt adımları.</span></div><div id="apple-update-status" class="apple-status block"><textarea readonly rows="5">Hazır.</textarea></div></div>
+<div id="apple-data-controls" class="column"><div id="apple-pdf-heading" class="apple-section-header"><strong>PDF Veritabanı</strong><span>Yeni bir PDF yüklediğinizde ortak arama bağlamı tüm kullanıcılar için güncellenir.</span></div><div id="apple-pdf-upload" class="apple-upload block"><label class="upload-drop"><input type="file" accept="application/pdf,.pdf"><span class="upload-icon">↥</span><span>Dosyayı buraya sürükle</span></label><button id="pdf-selection-clear" class="transport-field" aria-label="PDF seçimini kaldır">Kaldır</button><div class="file-preview" hidden><span class="stem"></span><span class="ext"></span></div></div><div id="apple-update-heading" class="apple-section-header"><strong>Güncelleme Durumu</strong><span>Okuma, vektörleştirme ve kayıt adımları.</span></div><div id="apple-update-status" class="apple-status block"><textarea readonly rows="5">Hazır.</textarea></div></div>
 <div id="apple-developer-panel" class="column"><section id="apple-telemetry" aria-label="İstek ölçümleri"><div class="ai-telemetry-head"><span>REQUEST TIMELINE</span><span class="ai-live-badge">Bekliyor</span></div><p class="ai-empty-metrics">Yeni bir istek gönderdiğinizde ölçümler burada görünür.</p><div class="ai-timeline"></div><div class="ai-retrieval"></div><div class="ai-token-breakdown"></div></section><div class="apple-section-header"><strong>İstek Analitiği</strong><span>Token ve maliyet bilgileri.</span></div><div id="token-card" class="apple-developer-box"></div><div class="apple-section-header"><strong>İstek Logu</strong><span>Modele giden JSON payload.</span></div><div class="apple-developer-box"><textarea id="request-log" readonly rows="10">Henüz bir istek gönderilmedi.</textarea></div></div></aside></div></main><script src="ui.js"></script><script src="bridge.js"></script></body></html>
 """,
 'streamlit.css': """/* Streamlit bağlantı yerleşimi; asıl tasarım ve animasyonlar style.css'te korunur. */
-.transport-field{display:none!important}html,body{overflow:hidden}.research-app{height:100dvh!important;min-height:0!important;overflow:hidden!important}.apple-main-row{flex:1 1 auto;min-height:0!important;display:flex}.apple-chat-column{flex:1 1 0;width:0;min-height:0}.apple-chat-column #apple-chat{flex:1 1 0;min-height:0;overflow:hidden}.apple-chat-column #apple-composer{flex-shrink:0}#apple-inspector-panel{flex-shrink:0;width:31%;overflow:auto}#apple-mode-controls,#apple-model-controls,#apple-detail-controls{display:none!important}.file-preview[hidden]{display:none}.apple-switch>label{display:flex;align-items:center;gap:8px}.apple-switch>p{font-size:12px;color:var(--apple-tertiary);margin:0}#apple-chat .message-row[data-role="user"]{align-items:flex-end}#apple-chat .message-content{overflow-wrap:anywhere}#apple-chat .message-content img{max-width:100%}#apple-chat .bot-row{position:relative}#apple-chat .message-content table{display:block;max-width:100%;overflow:auto}.ai-sources-footer{flex:none}#apple-composer .mesaj-kutusu textarea{outline:none}.bridge-error{position:fixed;bottom:130px;left:50%;transform:translateX(-50%);background:var(--material-panel);padding:12px 18px;max-width:90%;border-radius:16px;z-index:20000;box-shadow:var(--material-panel-shadow);font-size:13px}.bridge-error[hidden]{display:none}#apple-chat:has(.placeholder-content) .bubble-wrap{display:flex;align-items:stretch}.placeholder-content .apple-empty-state{margin:auto}#apple-composer .gonder-butonu,#apple-stop{font-size:0!important}
-@media (max-width:900px) and (hover:none) and (pointer:coarse){.apple-main-row{gap:0!important}.apple-chat-column{width:100%}.bubble-wrap{padding:10px 12px}#apple-inspector-panel{display:none!important}.research-app .apple-phone-header{flex-shrink:0}#apple-chat .message-row{padding:10px 0}}
+.transport-field{display:none!important}html,body{overflow:hidden}.research-app{height:100dvh!important;min-height:0!important;overflow:hidden!important}.apple-main-row{flex:1 1 auto;min-height:0!important;display:flex}.apple-chat-column{flex:1 1 0;width:0;min-height:0}.apple-chat-column #apple-chat{flex:1 1 0;min-height:0;overflow:hidden}.apple-chat-column #apple-composer{flex-shrink:0}#apple-inspector-panel{flex-shrink:0;width:31%;overflow:auto}#apple-mode-controls,#apple-model-controls,#apple-detail-controls{display:none!important}#apple-pdf-upload{min-height:180px}.file-preview[hidden]{display:none}.apple-switch>label{display:flex;align-items:center;gap:8px}.apple-switch>p{font-size:12px;color:var(--apple-tertiary);margin:0}#apple-chat .message-row[data-role="user"]{align-items:flex-end}#apple-chat .message-content{overflow-wrap:anywhere}#apple-chat .message-content img{max-width:100%}#apple-chat .bot-row{position:relative}#apple-chat .message-content table{display:block;max-width:100%;overflow:auto}.ai-sources-footer{flex:none}#apple-composer .mesaj-kutusu textarea{outline:none}.bridge-error{position:fixed;bottom:130px;left:50%;transform:translateX(-50%);background:var(--material-panel);padding:12px 18px;max-width:90%;border-radius:16px;z-index:20000;box-shadow:var(--material-panel-shadow);font-size:13px}.bridge-error[hidden]{display:none}#apple-chat:has(.placeholder-content) .bubble-wrap{display:flex;align-items:stretch}.placeholder-content .apple-empty-state{margin:auto}#apple-composer .gonder-butonu,#apple-stop{font-size:0!important}
+@media(max-width:900px){.apple-main-row{gap:0!important}.apple-chat-column{width:100%}.bubble-wrap{padding:10px 12px}#apple-inspector-panel{display:none!important}.research-app .apple-phone-header{flex-shrink:0}#apple-chat .message-row{padding:10px 0}}
 /* Gradio'nun satır yönü ve dosya önizleme kabuğu yerine native DOM karşılıkları. */
 #apple-chat .user-row{flex-direction:row!important}
+#apple-pdf-upload.apple-has-file .upload-drop{display:none}
+#apple-pdf-upload.apple-has-file{min-height:0!important}
 .apple-intelligence-orb span{inset:34%}
 #apple-ingestion-cancel{pointer-events:auto}
 .apple-topbar[data-phase="indexing"] .apple-ready-dot{background:#007aff}
 .apple-reset-section{margin:12px 0;padding:12px;border-radius:16px;background:rgba(128,128,140,.07)}.apple-reset-button{padding:10px 0;font-weight:600;font-size:14px}.apple-reset-button:disabled{opacity:.45;cursor:not-allowed}.apple-reset-section small{display:block;font-size:11px;line-height:1.5;color:var(--apple-tertiary,#777)}#apple-reset-confirmation{padding-top:10px;font-size:13px}#apple-reset-confirmation[hidden]{display:none}#apple-reset-confirmation button{padding:9px 14px;margin-right:8px;border-radius:12px;background:rgba(0,122,255,.1)}#apple-ingestion-cancel{align-self:center;flex:none;padding:8px 12px;border-radius:12px;background:rgba(128,128,140,.09);font-size:12px}#apple-ingestion-cancel[hidden]{display:none}.ai-ingestion-copy progress{display:block;width:100%;height:5px;margin-top:8px;accent-color:#007aff}.ai-ingestion-copy progress[hidden]{display:none}.ai-ingestion-copy span{overflow-wrap:anywhere}
 """,
 'style.css': """
-.apple-empty-native-hint{margin-top:14px;font-size:13px;color:var(--apple-tertiary,#777);font-weight:500}
 /* Tek tasarım sistemi. Bileşenlerin temel kuralları burada; ekran ve erişilebilirlik koşulları sonda toplanır. */
 
 /* Tasarım değişkenleri */
@@ -4056,6 +4054,7 @@ html.apple-dark #apple-inspector-panel .apple-developer-heading {
     max-width: 100% !important;
 }
 
+#apple-user-home.apple-developer-mode #apple-pdf-upload {
     grid-area: pdf-upload;
     width: 100% !important;
     min-width: 0 !important;
@@ -5110,7 +5109,7 @@ button.gonder-butonu {
     }
 }
 
-@media (max-width:900px) and (hover:none) and (pointer:coarse) {
+@media (max-width:900px) {
 
     /* Uygulama ve yerleşim */
 
@@ -5412,6 +5411,8 @@ button.gonder-butonu {
         gap: 8px !important;
     }
 
+    #apple-user-home.apple-developer-mode #apple-pdf-upload .upload-text,
+#apple-user-home.apple-developer-mode #apple-pdf-upload p {
         min-width: 0 !important;
         overflow-wrap: anywhere;
         white-space: normal !important;
@@ -5434,7 +5435,7 @@ button.gonder-butonu {
     }
 }
 
-@media (min-width:901px), (hover:hover) and (pointer:fine) {
+@media (min-width:901px) {
 
     /* Uygulama ve yerleşim */
 
@@ -6467,11 +6468,8 @@ button.gonder-butonu {
                 ingestionCard.dataset.reducedMotion=String(reducedMotion.matches);
                 const doc=ingestion.document;
                 putText($('strong',ingestionCard),doc?.name || ingestion.name || $('strong',ingestionCard).textContent || 'PDF');
-                const uploadingStage=ingestion.stage==='uploading';
-                const uploadPct=uploadingStage && ingestion.total ? Math.max(0,Math.min(100,Math.round((Number(ingestion.done)||0)/Number(ingestion.total)*100))) : null;
-                putText($('small',ingestionCard),uploadingStage ? `Yükleme %${uploadPct ?? 0}` : (doc?.pages ? `${doc.pages} sayfa` : (ingestion.stage==='received' ? 'Yükleme tamamlandı' : 'Sayfa bilgisi bekleniyor')));
-                putText($('.ai-ingestion-copy span',ingestionCard),ingestion.message || ({uploading:'Sunucuya yükleniyor',received:'PDF sunucuya ulaştı',extracting:'Metin çıkarılıyor',mapping:'Kaynak haritası oluşturuluyor',saving:'Kaydediliyor',ready:'Hazır',error:'Belge işlenemedi'})[ingestion.stage] || 'Belge hazırlanıyor');
-                if(uploadingStage || ingestion.stage==='received') {const status=$('#apple-update-status textarea');if(status)status.value=ingestion.message || (uploadingStage?'Sunucuya yükleniyor…':'PDF sunucuya ulaştı; işleme hazırlanıyor…');}
+                putText($('small',ingestionCard),doc?.pages ? `${doc.pages} sayfa` : 'Sayfa bilgisi bekleniyor');
+                putText($('.ai-ingestion-copy span',ingestionCard),ingestion.message || ({received:'PDF alındı',extracting:'Metin çıkarılıyor',mapping:'Kaynak haritası oluşturuluyor',ready:'Hazır',error:'Belge işlenemedi'})[ingestion.stage] || 'Belge hazırlanıyor');
                 const pages=$('.ai-ingestion-pages',ingestionCard);
                 if(doc && pages.dataset.documentId!==doc.id) {
                     pages.dataset.documentId=doc.id;
@@ -6483,9 +6481,9 @@ button.gonder-butonu {
                     ingestionTimer=setTimeout(()=>{if(id!==ingestionId)return;const badge=$('.apple-topbar-pdf');liquidMorph(ingestionCard,badge,{duration:520,identity:{element:badge,text:$('strong',ingestionCard).textContent}});ingestionCard.hidden=true;},650);
                 } else if(ingestion.stage==='error') ingestionTimer=setTimeout(()=>{ingestionCard.hidden=true;},4500);
             };
-            // Gerçek upload ilerlemesi bridge.js tarafından yayınlanır. Dosya seçimini
-            // yanlışlıkla "PDF alındı" diye göstermeyiz; server'a giden byte'lar izlenir.
-            addEventListener('apple-upload-progress',event=>showIngestion(event.detail));
+            document.addEventListener('change',event=>{
+                if(!window.researchOpenPdfUpload && event.target.matches?.('.apple-upload input[type="file"]') && event.target.files?.[0])showIngestion({id:'local-'+Date.now(),name:event.target.files[0].name,stage:'received'});
+            },true);
             document.addEventListener('dragover',event=>{
                 if(event.target.closest?.('#apple-composer') && event.dataTransfer?.types.includes('Files'))event.preventDefault();
             });
@@ -6496,6 +6494,7 @@ button.gonder-butonu {
                 const file=event.dataTransfer.files[0],input=$('.apple-upload input[type="file"]');
                 if(/\\.(jpe?g|png|webp|gif)$/i.test(file.name)){void putPhotoFile(file);return;}
                 if(!input || !/\\.pdf$/i.test(file.name))return toast('Lütfen bir PDF dosyası seçin.','error');
+                if(window.researchOpenPdfUpload?.()){toast('PDF dosyasını açılan yükleme alanına bırakın.');return;}
                 const transfer=new DataTransfer();transfer.items.add(file);input.files=transfer.files;input.dispatchEvent(new Event('change',{bubbles:true}));
             });
 
@@ -6982,14 +6981,14 @@ button.gonder-butonu {
             };
             document.addEventListener('keydown',event=>{if(event.key==='Escape' && sourceSheet?.open){event.preventDefault();closeSources();}});
             document.addEventListener('click',event=>{
-                const chip=event.target.closest?.('#apple-composer-attachment');
+                const chip=event.target.closest?.('#apple-composer-attachment,.apple-topbar-pdf');
                 if(!chip || !documentUi.document?.viewer)return;
                 const viewer=documentUi.document.viewer;
                 if(chip.id==='apple-composer-attachment' && (documentUi.pending || documentUi.attachmentDocumentId!==viewer.id))return;
                 openSources({id:'document-'+viewer.id,document:viewer,sources:[],source_kind:'cited'},chip);
             });
             document.addEventListener('keydown',event=>{
-                if((event.key==='Enter' || event.key===' ') && event.target.matches?.('#apple-composer-attachment')){event.preventDefault();event.target.click();}
+                if((event.key==='Enter' || event.key===' ') && event.target.matches?.('#apple-composer-attachment,.apple-topbar-pdf')){event.preventDefault();event.target.click();}
             });
 
             const openSources = (data, origin, target=null) => {
@@ -7397,6 +7396,7 @@ button.gonder-butonu {
             };
             const isNativeClear = button => Boolean(button?.closest('#apple-chat') && /clear|temiz/i.test((button.getAttribute('aria-label') || '')+' '+(button.title || '')));
             const pickReplacementPdf = () => {
+                if(window.researchOpenPdfUpload?.())return;
                 let picker=$('#apple-pdf-replacement');
                 if(!picker) {
                     picker=document.createElement('input');picker.type='file';picker.accept='.pdf,application/pdf';picker.id='apple-pdf-replacement';picker.hidden=true;
@@ -7419,7 +7419,7 @@ button.gonder-butonu {
                 picker.click();
             };
             const installRefinements = () => {
-                for(const chip of $$('#apple-composer-attachment')) {
+                for(const chip of $$('#apple-composer-attachment,.apple-topbar-pdf')) {
                     chip.setAttribute('role','button');chip.tabIndex=0;chip.setAttribute('aria-haspopup','dialog');chip.setAttribute('aria-label','PDF belgesini aç');
                 }
                 window.addEventListener('apple-document-update',event=>{
@@ -7453,6 +7453,42 @@ button.gonder-butonu {
                     }
                 },true);
                 readDocumentBridge();
+            };
+
+            const updatePdfUi = () => {
+                $$('.apple-upload').forEach((upload) => {
+                    const stem = $('.file-preview .stem', upload)?.textContent?.trim();
+                    const ext = $('.file-preview .ext', upload)?.textContent?.trim();
+                    const filename = stem ? `${stem}${ext || ''}` : null;
+                    const existingCard = $('.apple-pdf-compact-card', upload);
+
+                    if (filename) {
+                        if (!upload.classList.contains('apple-has-file')) upload.classList.add('apple-has-file');
+                        let card = existingCard;
+                        if (!card) {
+                            card = document.createElement('div');
+                            card.className = 'apple-pdf-compact-card';
+                            card.innerHTML = `<span class="apple-pdf-icon">PDF</span><span class="apple-pdf-info"><span class="apple-pdf-name"></span><span class="apple-pdf-sub"><span class="apple-pdf-ok">PDF seçildi</span><span>· Veritabanı</span></span></span><button type="button" class="apple-pdf-clear" title="PDF'yi kaldır">×</button>`;
+                            upload.appendChild(card);
+                            $('.apple-pdf-clear', card)?.addEventListener('click', (e) => {
+                                e.preventDefault(); e.stopPropagation();
+                                const clear = $$('button', upload).find(b => /clear|temiz|kaldır|remove/i.test((b.getAttribute('aria-label') || '') + ' ' + (b.title || '')) && !b.classList.contains('apple-pdf-clear'));
+                                if (clear) clear.click();
+                                else {
+                                    const input = $('input[type="file"]', upload);
+                                    if (input) { input.value = ''; input.dispatchEvent(new Event('change', { bubbles:true })); }
+                                }
+                                setTimeout(scheduleRefresh, 40);
+                            });
+                        }
+                        const nameEl = $('.apple-pdf-name', card);
+                        if (nameEl && nameEl.textContent !== filename) nameEl.textContent = filename;
+                    } else {
+                        if (upload.classList.contains('apple-has-file')) upload.classList.remove('apple-has-file');
+                        existingCard?.remove();
+                    }
+                });
+
             };
 
             let inspectorMotion = null;
@@ -7738,11 +7774,11 @@ button.gonder-butonu {
                 if(!attachmentMenu) {
                     attachmentMenu=document.createElement('div');attachmentMenu.id='apple-attachment-menu';attachmentMenu.hidden=true;
                     attachmentMenu.setAttribute('popover','manual');attachmentMenu.setAttribute('role','menu');attachmentMenu.setAttribute('aria-label','Dosya ekle');
-                    attachmentMenu.innerHTML='<button type="button" role="menuitem" data-attachment="photo"><span aria-hidden="true">▧</span>Fotoğraf ekle</button>';
+                    attachmentMenu.innerHTML='<button type="button" role="menuitem" data-attachment="photo"><span aria-hidden="true">▧</span>Fotoğraf ekle</button><button type="button" role="menuitem" data-attachment="pdf"><span aria-hidden="true">▤</span>PDF ekle / değiştir</button>';
                     attachmentMenu.addEventListener('click',event=>{
                         const item=event.target.closest('button[data-attachment]');if(!item)return;
                         closeAttachmentMenu();
-                        openPhotoPicker();
+                        if(item.dataset.attachment==='photo')openPhotoPicker();else openFilePicker();
                     });
                     attachmentMenu.addEventListener('keydown',event=>{
                         const items=$$('button',attachmentMenu),index=items.indexOf(document.activeElement);
@@ -7766,6 +7802,12 @@ button.gonder-butonu {
             window.addEventListener('resize',positionAttachmentMenu);
             window.visualViewport?.addEventListener('resize',positionAttachmentMenu);
             window.visualViewport?.addEventListener('scroll',positionAttachmentMenu);
+            const openFilePicker = () => {
+                if (documentUi.pending || documentUi.reset) return toast('PDF güncellemesinin tamamlanmasını bekleyin.');
+                const input = $('.apple-upload input[type="file"]');
+                if (input) input.click();
+                else pickReplacementPdf();
+            };
 
             const clearConversation = () => {
                 if (getSendButton()?.disabled) return toast('Mevcut yanıtın tamamlanmasını bekleyin', 'error');
@@ -7777,7 +7819,8 @@ button.gonder-butonu {
 
             const runCommand = (command) => {
                 closePalette();
-                if (command === 'clear') clearConversation();
+                if (command === 'pdf') openFilePicker();
+                else if (command === 'clear') clearConversation();
                 else if (command === 'memory') $('.apple-switch input[type="checkbox"]')?.click();
                 else if (command === 'detail') {
                     openSettingsPopover();
@@ -7831,13 +7874,14 @@ button.gonder-butonu {
                     chip.dataset.bound='1';
                     chip.addEventListener('click', () => {
                         microFeedback(chip);
-                        setTextareaValue(getComposerTextarea(), chip.dataset.prompt || chip.textContent.trim());
+                        if(chip.dataset.emptyAction === 'upload') openFilePicker();
+                        else setTextareaValue(getComposerTextarea(), chip.dataset.prompt || chip.textContent.trim());
                     });
                 });
                 $$('.composer-plus button, button.composer-plus').forEach(btn => {
                     if (btn.dataset.bound) return;
                     btn.dataset.bound='1';
-                    btn.setAttribute('aria-label','Fotoğraf ekle');
+                    btn.setAttribute('aria-label','Fotoğraf veya PDF ekle');
                     btn.setAttribute('aria-haspopup','menu');
                     btn.setAttribute('aria-expanded','false');
                     btn.addEventListener('click', openAttachmentMenu);
@@ -8179,7 +8223,7 @@ button.gonder-butonu {
                     pollStatus();
                     syncSendStates();
                     refreshIntelligence();
-                    
+                    updatePdfUi();
                     readDocumentBridge();
                     installStaticEvents();
                     syncUiMode();
@@ -8232,7 +8276,7 @@ button.gonder-butonu {
             container.classList.add('apple-inspector-collapsed');
 
             // Mobil görünüm ekran genişliğine göre otomatik seçilir.
-            const mobileLayout = window.matchMedia('(max-width: 900px) and (hover: none) and (pointer: coarse)');
+            const mobileLayout = window.matchMedia('(max-width: 900px)');
             const updateMobileViewport = () => {
                 if (!mobileLayout.matches) return;
                 const viewport = window.visualViewport;
@@ -8293,6 +8337,7 @@ button.gonder-butonu {
             scheduleRefresh();
             // Kalıcı DOM'da eski mesajların source kayıtlarını kimliklerini koruyarak geri bağla.
             window.researchFrontend={refresh:scheduleRefresh,
+              ingestion:showIngestion,
               composerPdf:value=>{const name=value?.name||'',id=value?.id||'';if(ui.fileName===name&&documentUi.attachmentDocumentId===id)return;ui.fileName=name;ui.fileSeen=Boolean(name);documentUi.attachmentDocumentId=id;updateComposerMaterial();},
               markSources:row=>{if(row.classList.contains('bot-row'))sourceDirtyRows.add(row);},
               cancelReset:()=>{if(documentUi.reset)releaseConversationReset(documentUi.reset);},
