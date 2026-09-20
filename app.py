@@ -21,7 +21,7 @@ from frontend import component_directory
 ROOT = Path(__file__).resolve().parent
 # Üç dosya birlikte güncellenmelidir: yeni runtime fark protokolü eski JS ile karıştırılmamalı.
 # Şema anahtarı, hot-reload sırasında eski Session/component nesnesinin tekrar kullanılmasını önler.
-SESSION_SCHEMA_VERSION = "2026-09-20-shared-pdf-fast-v9"
+SESSION_SCHEMA_VERSION = "2026-09-20-cloud-e5-token-batches-v10"
 
 
 @st.cache_resource
@@ -72,6 +72,8 @@ def pdf_upload_dialog():
     session = st.session_state.research_session
     shared = session.knowledge.snapshot_for(session)
     st.caption("Yeni PDF, mevcut yapıdaki gibi bütün kullanıcıların ortak indeksini günceller.")
+    info = shared["embedding_engine"]
+    st.caption(f"E5: {info['backend'].upper()} / {info['device'].upper()} · {info['threads']} thread · {info['file']}")
     epoch = st.session_state.get("_pdf_upload_epoch", 0)
     uploaded = st.file_uploader("PDF seç veya buraya sürükle", type=["pdf"],
                                 max_upload_size=20, key=f"native-pdf-{epoch}",
@@ -80,6 +82,12 @@ def pdf_upload_dialog():
     if profile:
         with st.expander("Son PDF işleminin süreleri"):
             st.json(profile)
+    store = session.knowledge.store
+    if store and store._path("default").is_file():
+        with st.expander("Varsayılan PDF'nin sonraki Cloud açılışlarını hızlandır"):
+            st.caption("Hazır indeksi indirip GitHub'da default.pdf ile aynı klasöre default.index.zip adıyla ekle. Aynı PDF ve model kullanıldığında tekrar vektörlenmez.")
+            st.download_button("Varsayılan PDF hazır indeksini indir", data=store.export_default,
+                               file_name="default.index.zip", mime="application/zip", on_click="ignore")
     if uploaded is not None:
         try:
             session.start_native_pdf_upload(uploaded)
