@@ -133,10 +133,13 @@ const render=async data=>{
   let cancel=$('#apple-ingestion-cancel');if(!cancel){cancel=document.createElement('button');cancel.id='apple-ingestion-cancel';cancel.type='button';cancel.textContent='İptal';cancel.addEventListener('click',()=>{cancel.disabled=true;command('stop').catch(e=>error(e.message));});card.append(cancel);}
   cancel.hidden=data.busy!=='upload';cancel.disabled=data.ingestion?.cancellable===false;
   let meter=card.querySelector('progress');if(!meter){meter=document.createElement('progress');meter.setAttribute('aria-label','E5 vektörleme ilerlemesi');card.querySelector('.ai-ingestion-copy').append(meter);}
-  meter.hidden=data.ingestion?.stage!=='mapping';const total=data.ingestion?.total||0;if(total>0&&data.ingestion?.embedding_stage){meter.max=total;meter.value=data.ingestion.done||0;}else meter.removeAttribute('value');
+  meter.hidden=data.ingestion?.stage!=='embedding';const total=data.ingestion?.total||0;if(total>0&&data.ingestion?.embedding_stage){meter.max=total;meter.value=data.ingestion.done||0;}else meter.removeAttribute('value');
  }
  if(data.pdf_result&&data.pdf_result.request_id!==lastPdf){lastPdf=data.pdf_result.request_id;field('#apple-pdf-view-response',data.pdf_result,'apple-pdf-page');command('page_ack',{request_id:lastPdf}).catch(e=>error(e.message));}
  ui()?.refresh();
+ // İlk sunucu belgesi işlenmeden statik "PDF ekleyin" placeholder'ını gösterme.
+ ui()?.documentReady?.();
+ document.documentElement.dataset.snapshotReady='true';
  revision=data.revision;
 };
 const requestSync=()=>{if(resyncing){if(pendingSend?.uncertain)pendingSend.recoveryId=syncId;return;}resyncing=true;syncId=uid();if(pendingSend?.uncertain)pendingSend.recoveryId=syncId;command('sync',{},syncId).catch(e=>error(e.message)).finally(()=>{resyncing=false;syncId=null;});};
@@ -225,7 +228,7 @@ setInterval(()=>{if(!flight)return;if(Date.now()-flight.started>45000){const f=f
 post('streamlit:componentReady',{apiVersion:1});height();
 })();
 """,
-'index.html': """<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><link rel="stylesheet" href="base.css"><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="streamlit.css"></head><body><main class="research-app"><div class="block apple-phone-header">
+'index.html': """<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><style>html:not([data-snapshot-ready="true"]) .research-app{visibility:hidden}</style><link rel="stylesheet" href="base.css"><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="streamlit.css"></head><body><main class="research-app"><div class="block apple-phone-header">
         <div class="apple-topbar" data-phase="ready">
             <div class="apple-topbar-left">
                 <div class="apple-app-mark">A</div>
@@ -6469,7 +6472,9 @@ button.gonder-butonu {
                 const doc=ingestion.document;
                 putText($('strong',ingestionCard),doc?.name || ingestion.name || $('strong',ingestionCard).textContent || 'PDF');
                 const pageCount=doc?.pages||ingestion.pages;
-                putText($('small',ingestionCard),[pageCount?`${pageCount} sayfa`:'PDF hazırlanıyor',ingestion.engine||''].filter(Boolean).join(' · '));
+                const metrics=ingestion.stage==='embedding'?ingestion.embedding_metrics:null;
+                const actual=metrics?`${metrics.batches||0} batch tamamlandı · ${metrics.encoded||0} girdi hesaplandı · ${metrics.cached||0} önbellekten`:'';
+                putText($('small',ingestionCard),[pageCount?`${pageCount} sayfa`:'PDF hazırlanıyor',actual].filter(Boolean).join(' · '));
                 ingestionCard.title=ingestion.model_file||'';
                 putText($('.ai-ingestion-copy span',ingestionCard),ingestion.message || ({received:'PDF alındı',extracting:'Metin çıkarılıyor',mapping:'Kaynak haritası oluşturuluyor',ready:'Hazır',error:'Belge işlenemedi'})[ingestion.stage] || 'Belge hazırlanıyor');
                 const pages=$('.ai-ingestion-pages',ingestionCard);
@@ -8339,6 +8344,7 @@ button.gonder-butonu {
             scheduleRefresh();
             // Kalıcı DOM'da eski mesajların source kayıtlarını kimliklerini koruyarak geri bağla.
             window.researchFrontend={refresh:scheduleRefresh,
+              documentReady:readDocumentBridge,
               ingestion:showIngestion,
               composerPdf:value=>{const name=value?.name||'',id=value?.id||'';if(ui.fileName===name&&documentUi.attachmentDocumentId===id)return;ui.fileName=name;ui.fileSeen=Boolean(name);documentUi.attachmentDocumentId=id;updateComposerMaterial();},
               markSources:row=>{if(row.classList.contains('bot-row'))sourceDirtyRows.add(row);},
