@@ -3328,9 +3328,10 @@ DEFAULT_LOCAL_E5 = r"C:\Users\kayat\e5-modelim"
 E5_MODEL_PATH = os.getenv("E5_MODEL_PATH", "").strip()
 if not E5_MODEL_PATH:
     E5_MODEL_PATH = DEFAULT_LOCAL_E5 if Path(DEFAULT_LOCAL_E5).exists() else os.getenv("E5_MODEL_NAME", "intfloat/multilingual-e5-base")
-E5_BACKEND = os.getenv("E5_BACKEND", "auto").strip().lower()
+E5_BACKEND = os.getenv("E5_BACKEND", "onnx").strip().lower()
 if E5_BACKEND == "auto":
-    E5_BACKEND = "torch" if importlib.util.find_spec("sentence_transformers") and importlib.util.find_spec("torch") else "onnx"
+    # Cloud CPU: kurulu eski Torch paketi hızlı profili sessizce devre dışı bırakmasın.
+    E5_BACKEND = "torch" if os.getenv("E5_DEVICE", "").startswith("cuda") else "onnx"
 if E5_BACKEND not in ("torch", "onnx"):
     raise ValueError("E5_BACKEND torch veya onnx olmalıdır.")
 E5_THREADS = max(1, int(os.getenv("E5_NUM_THREADS", os.environ["OMP_NUM_THREADS"])))
@@ -3350,6 +3351,7 @@ class OnnxE5:
         local = Path(path).is_dir()
         model_file = str(Path(path) / E5_ONNX_FILE) if local else hf_hub_download(path, E5_ONNX_FILE, revision=E5_REVISION)
         self.tokenizer = AutoTokenizer.from_pretrained(path, revision=E5_REVISION)
+        self.tokenizer_lock = threading.RLock()
         options = ort.SessionOptions()
         options.intra_op_num_threads = E5_THREADS
         options.inter_op_num_threads = 1
@@ -3364,11 +3366,26 @@ class OnnxE5:
     def get_sentence_embedding_dimension(self):
         return self.dimension
 
+    def prepare(self, texts):
+        # Tokenizer tek geçiş: gerçek token uzunluklarıyla padding'i azalt.
+        with self.tokenizer_lock:
+            tokens = self.tokenizer(texts, padding=False, truncation=True, max_length=512)
+        return [{name: values[i] for name, values in tokens.items()} for i in range(len(texts))]
+
+    def encode_prepared(self, rows, normalize_embeddings=False, **options):
+        with self.tokenizer_lock:
+            tokens = self.tokenizer.pad(rows, padding=True, return_tensors="np")
+        return self._forward(tokens, normalize_embeddings, options)
+
     def encode(self, texts, normalize_embeddings=False, **options):
+        with getattr(self, "tokenizer_lock", nullcontext()):
+            tokens = self.tokenizer(texts, padding=True, truncation=True, max_length=512, return_tensors="np")
+        return self._forward(tokens, normalize_embeddings, options)
+
+    def _forward(self, tokens, normalize_embeddings, options):
         unsupported = set(options) - {"batch_size", "show_progress_bar", "convert_to_numpy"}
         if unsupported:
             raise ValueError(f"ONNX için desteklenmeyen encode ayarları: {sorted(unsupported)}")
-        tokens = self.tokenizer(texts, padding=True, truncation=True, max_length=512, return_tensors="np")
         feed = {}
         for name, kind in self.inputs.items():
             value = tokens.get(name)
@@ -3524,7 +3541,9 @@ class DirectE5:
             groups.setdefault(text, []).append(row)
         stats.update(total=len(texts), unique=len(groups), duplicates=len(texts)-len(groups),
                      cached=0, encoded=0, batches=0, queue_seconds=0.0, inference_seconds=0.0,
-                     backend=E5_BACKEND, device=E5_DEVICE, batch_size=batch_size, threads=E5_THREADS)
+                     backend=E5_BACKEND, device=E5_DEVICE, batch_size=batch_size, threads=E5_THREADS,
+                     model=E5_MODEL_PATH, model_file=E5_ONNX_FILE if E5_BACKEND == "onnx" else E5_DTYPE,
+                     tokenize_seconds=0.0, input_tokens=0, padded_tokens=0)
         output = np.empty((len(texts), self.get_sentence_embedding_dimension()), dtype=np.float32)
         missing, done = [], 0
         with self.cache_lock:
@@ -3541,6 +3560,17 @@ class DirectE5:
         # Benzer uzunlukları aynı batch'e koymak padding maliyetini azaltır.
         # Sıralama yalnız hesaplamaya aittir; sonuçlar orijinal child satırlarına yazılır.
         missing.sort(key=len)
+        prepared = None
+        if missing and E5_BACKEND == "onnx" and isinstance(_E5_MODEL, OnnxE5):
+            if progress:
+                progress("tokenizing", done, len(texts), time.perf_counter() - started)
+            token_started = time.perf_counter()
+            rows = _E5_MODEL.prepare(missing)
+            order = sorted(range(len(rows)), key=lambda i: len(rows[i]["input_ids"]))
+            missing = [missing[i] for i in order]
+            prepared = [rows[i] for i in order]
+            stats["tokenize_seconds"] = time.perf_counter() - token_started
+            del rows, order
 
         # Query tek elemanlıdır; PDF ingestion ise batch'lenir. Böylece global model
         # RAM/GPU'da kalırken PDF ilerlemesi ve iptal kontrolü korunur.
@@ -3551,14 +3581,25 @@ class DirectE5:
             if cancel is not None and cancel.is_set():
                 raise IngestionCancelled("İşlem iptal edildi.")
             batch = missing[start:start + batch_size]
+            if progress:
+                progress("waiting", done, len(texts), time.perf_counter() - started)
             queued = time.perf_counter()
             try:
                 with embedding_turn(cancel):
                     stats["queue_seconds"] += time.perf_counter() - queued
+                    if progress:
+                        progress("inference", done, len(texts), time.perf_counter() - started)
                     inference_started = time.perf_counter()
                     try:
                         with torch.inference_mode() if E5_BACKEND == "torch" else nullcontext():
-                            part = _E5_MODEL.encode(batch, batch_size=len(batch), **options)
+                            if prepared is None:
+                                part = _E5_MODEL.encode(batch, batch_size=len(batch), **options)
+                            else:
+                                token_rows = prepared[start:start + len(batch)]
+                                part = _E5_MODEL.encode_prepared(token_rows, batch_size=len(batch), **options)
+                                lengths = [len(row["input_ids"]) for row in token_rows]
+                                stats["input_tokens"] += sum(lengths)
+                                stats["padded_tokens"] += max(lengths) * len(lengths)
                     finally:
                         stats["inference_seconds"] += time.perf_counter() - inference_started
             except RuntimeError as error:
@@ -3651,6 +3692,10 @@ class DocumentStore:
     # bozuk/mükerrer içeriğin geçerli indeks gibi yüklenmesini engeller.
     def read(self, scope):
         path = self._path(scope)
+        return self.read_archive(path)
+
+    def read_archive(self, path):
+        path = Path(path)
         if not path.exists():
             return None
         with self.lock, zipfile.ZipFile(path) as archive:
@@ -3665,6 +3710,17 @@ class DocumentStore:
                 raise ValueError("İndeks bütünlük kontrolü başarısız.")
             return {**parts, "meta": json.loads(parts["metadata"]),
                     "needs_reindex": manifest.get("format") != self.FORMAT}
+
+    def export_default(self):
+        """Yalnız zaten ortak olan varsayılan PDF'nin hazır indeksini dışarı verir."""
+        with self.lock:
+            saved = self.read("default")
+            if not saved or saved.get("needs_reindex"):
+                raise ValueError("Önce varsayılan PDF'ye dönüp güncel modelle hazırlayın.")
+            path = self._path("default")
+            if not path.is_file() or path.stat().st_size > self.MAX_BYTES:
+                raise ValueError("Varsayılan PDF'nin hazır indeks kaydı bulunamadı.")
+            return path.read_bytes()
 
     def write(self, scope, path, ns, kind="uploaded"):
         import faiss
@@ -3864,6 +3920,7 @@ class SharedKnowledgeBase:
         self.storage_warning = ""
         self.status = "Ortak indeks yükleniyor…"
         self.ingestion = None
+        self._embedding_clock = None
         self.active_kind = ""
         self.active_name = ""
         self.revision = 0
@@ -3939,6 +3996,7 @@ class SharedKnowledgeBase:
 
     def snapshot_for(self, session=None):
         with self.lock:
+            self._refresh_embedding_clock()
             ingestion = dict(self.ingestion) if self.ingestion is not None else None
             if ingestion is not None:
                 # [D22] Kaydetme gibi iptal kapalı aşamalar sahiplik kontrolü sırasında tekrar açılmamalı.
@@ -3955,6 +4013,9 @@ class SharedKnowledgeBase:
                 "default_available": bool(self.default_pdf and self.default_pdf.is_file()),
                 "active_kind": self.active_kind,
                 "active_name": self.active_name,
+                "embedding_engine": {"backend": E5_BACKEND, "device": E5_DEVICE,
+                                     "model": E5_MODEL_PATH, "file": E5_ONNX_FILE if E5_BACKEND == "onnx" else E5_DTYPE,
+                                     "threads": E5_THREADS},
                 "ingestion": ingestion,
                 "busy": self.busy,
             }
@@ -4111,6 +4172,8 @@ class SharedKnowledgeBase:
     def _progress(self, message, stage="mapping", **values):
         self._check_ingestion()
         with self.lock:
+            if "embedding_stage" not in values:
+                self._embedding_clock = None
             self.status = message
             self.ingestion = {**(self.ingestion or {}), "stage": stage, "message": message, **values}
             # Belge haritası iş boyunca sabittir; batch başına yeniden JSON'a dökülmez.
@@ -4127,14 +4190,45 @@ class SharedKnowledgeBase:
     def _embedding_progress(self, stage, done, total, elapsed):
         self._check_ingestion()
         now = time.perf_counter()
-        if done < total and now - getattr(self, "_last_embedding_progress", 0) < .1:
-            return
-        self._last_embedding_progress = now
+        with self.lock:
+            old = self._embedding_clock or {}
+            self._embedding_clock = {"start": now - elapsed, "done": done, "total": total,
+                                     "phase": stage, "phase_start": old.get("phase_start", now) if old.get("phase") == stage else now,
+                                     "tick": int(elapsed)}
+            if done == total:
+                self._embedding_clock = None
         self._progress(
             f"E5 vektörleri hazırlanıyor: {done}/{total} · {elapsed:.1f} sn",
-            stage="mapping", done=done, total=total, embedding_stage="embedding", elapsed=elapsed,
+            stage="mapping", done=done, total=total, embedding_stage=stage, elapsed=elapsed,
+            engine=f"{E5_BACKEND.upper()} / {E5_DEVICE.upper()} · {E5_THREADS} thread",
+            model_file=E5_ONNX_FILE if E5_BACKEND == "onnx" else E5_DTYPE,
             rate=round(done / elapsed, 2) if elapsed > 0 else 0,
         )
+
+    def _refresh_embedding_clock(self):
+        # Model batch'i bitmese de sunucu canlılığı ve bekleme süresi görünürdür.
+        # Bu bir iptal/zaman aşımı mekanizması değildir; native işi zorla sonlandırmaz.
+        clock = self._embedding_clock
+        if not clock or not self.ingestion:
+            return
+        if self.ingestion.get("stage") in ("ready", "error"):
+            self._embedding_clock = None
+            return
+        now = time.perf_counter()
+        elapsed = now - clock["start"]
+        if clock["tick"] == int(elapsed):
+            return
+        clock["tick"] = int(elapsed)
+        labels = {"tokenizing": "Tokenlar hazırlanıyor", "waiting": "Model sırası bekleniyor",
+                  "inference": "Model hesaplıyor", "embedding": "Batch tamamlandı"}
+        phase_seconds = now - clock["phase_start"]
+        message = f"{labels.get(clock['phase'], 'E5')}: {clock['done']}/{clock['total']} · {elapsed:.1f} sn"
+        if phase_seconds >= 60:
+            message += f" · bu aşama {phase_seconds:.0f} sn sürdü"
+        self.ingestion = {**self.ingestion, "message": message, "elapsed": elapsed,
+                          "phase_seconds": phase_seconds, "slow_batch": phase_seconds >= 60}
+        self.status = message
+        self._touch()
 
     def _candidate_from_cache(self, ns, path, viewer, meta=None):
         meta = meta or {}
@@ -4300,6 +4394,8 @@ class SharedKnowledgeBase:
             with PDF_LOCK, engine.fitz.open(target) as pdf:
                 if pdf.needs_pass or not 0 < pdf.page_count <= int(os.getenv("MAX_PDF_PAGES", "200")):
                     raise ValueError("PDF şifreli, boş veya sayfa sınırını aşıyor.")
+                pages = pdf.page_count
+            self._progress("PDF metni okunuyor…", "extracting", pages=pages)
 
             for status in ns["pdf_guncelle"](str(target)):
                 self._check_ingestion()
@@ -4375,6 +4471,17 @@ class SharedKnowledgeBase:
             except (ValueError, OSError, KeyError):
                 saved = None
         current = self.default_pdf.read_bytes()
+        # GitHub'a default.pdf yanında eklenen hazır indeks, temiz Cloud açılışında da kullanılır.
+        # Aynı model formatı ve PDF baytları doğrulanmadan kesinlikle etkinleştirilmez.
+        bundle = self.default_pdf.with_name("default.index.zip")
+        if (not saved or saved.get("needs_reindex") or saved["pdf"] != current) and bundle.is_file() and self.store:
+            try:
+                bundled = self.store.read_archive(bundle)
+                if bundled and not bundled["needs_reindex"] and bundled["pdf"] == current:
+                    self._restore_saved(bundled, save_global=save_global, source_scope="default")
+                    return
+            except (ValueError, OSError, KeyError, zipfile.BadZipFile):
+                self.storage_warning = "Hazır varsayılan indeks uyuşmadı; PDF yeniden hazırlanıyor."
         if saved and saved["pdf"] == current:
             self._restore_saved(saved, save_global=save_global, source_scope="default")
         else:
@@ -4522,6 +4629,7 @@ class Session:
                 "pdf_result": self.pdf_result,
                 "configured": self.configured,
                 "native_pdf_upload": True,
+                "embedding_engine": shared["embedding_engine"],
                 "storage_ready": shared["storage_ready"],
                 "storage_warning": shared["storage_warning"],
                 "default_available": shared["default_available"],
