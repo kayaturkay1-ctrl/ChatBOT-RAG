@@ -1451,9 +1451,12 @@ def pdf_guncelle(yeni_pdf):
         time.sleep(float(os.getenv("PDF_STATUS_DELAY","0")))
     
         # 1. Okuma İşlemi
+        stage_progress = globals().get("_stage_progress", lambda *args, **kwargs: None)
+        stage_progress("PDF alındı; metin çıkarılıyor…", "extracting")
         extract_started = time.perf_counter()
         yeni_child_parcalar, yeni_child_to_parent_map, yeni_parent_hash_map, yeni_pdf_kaynaklari = pdf_okuyucu(yeni_pdf, kaynak_bilgisi=True)
         profile = {"extract_seconds": time.perf_counter() - extract_started}
+        stage_progress(f"Metin çıkarıldı: {len(yeni_child_parcalar)} parça. Vektörleme hazırlanıyor…", "embedding", total=len(yeni_child_parcalar), done=0)
     
         adim_metni += "E5 modeliyle vektörleme hazırlanıyor...\n"
         yield adim_metni
@@ -1470,6 +1473,7 @@ def pdf_guncelle(yeni_pdf):
         profile["embedding"] = dict(getattr(model, "last_metrics", {}))
     
         index_started = time.perf_counter()
+        stage_progress("Vektörler tamamlandı; arama indeksi oluşturuluyor…", "indexing")
         vektor_boyutu = pdf_vektorleri.shape[1] 
         yeni_arama_motoru = faiss.IndexFlatIP(vektor_boyutu)
         yeni_arama_motoru.add(pdf_vektorleri)
@@ -3544,6 +3548,7 @@ class DirectE5:
                      backend=E5_BACKEND, device=E5_DEVICE, batch_size=batch_size, threads=E5_THREADS,
                      model=E5_MODEL_PATH, model_file=E5_ONNX_FILE if E5_BACKEND == "onnx" else E5_DTYPE,
                      tokenize_seconds=0.0, input_tokens=0, padded_tokens=0)
+        stats["token_duplicates"] = 0
         output = np.empty((len(texts), self.get_sentence_embedding_dimension()), dtype=np.float32)
         missing, done = [], 0
         with self.cache_lock:
@@ -3569,6 +3574,19 @@ class DirectE5:
             order = sorted(range(len(rows)), key=lambda i: len(rows[i]["input_ids"]))
             missing = [missing[i] for i in order]
             prepared = [rows[i] for i in order]
+            # Aynı kırpılmış token girdisini tekrar hesaplama; tüm kaynak satırları korunur.
+            seen, kept_texts, kept_rows = {}, [], []
+            for text, row in zip(missing, prepared):
+                key = tuple((name, tuple(values)) for name, values in sorted(row.items()))
+                representative = seen.get(key)
+                if representative is None:
+                    seen[key] = text
+                    kept_texts.append(text)
+                    kept_rows.append(row)
+                else:
+                    groups[representative].extend(groups[text])
+                    stats["token_duplicates"] += 1
+            missing, prepared = kept_texts, kept_rows
             stats["tokenize_seconds"] = time.perf_counter() - token_started
             del rows, order
 
@@ -3917,6 +3935,8 @@ class SharedKnowledgeBase:
         self.ingest_owner = None
         self.busy = ""
         self.storage_ready = False
+        self.bootstrap_complete = False
+        self.bootstrap_error = ""
         self.storage_warning = ""
         self.status = "Ortak indeks yükleniyor…"
         self.ingestion = None
@@ -4009,6 +4029,8 @@ class SharedKnowledgeBase:
                 "_document_descriptor": self.ns.get("_document_descriptor"),
                 "status": self.status,
                 "storage_ready": self.storage_ready,
+                "bootstrap_complete": self.bootstrap_complete,
+                "bootstrap_error": self.bootstrap_error,
                 "storage_warning": self.storage_warning,
                 "default_available": bool(self.default_pdf and self.default_pdf.is_file()),
                 "active_kind": self.active_kind,
@@ -4174,6 +4196,9 @@ class SharedKnowledgeBase:
         with self.lock:
             if "embedding_stage" not in values:
                 self._embedding_clock = None
+                if self.ingestion:
+                    self.ingestion = {k: v for k, v in self.ingestion.items()
+                                      if k not in ("embedding_stage", "done", "total", "elapsed", "rate", "phase_seconds", "slow_batch")}
             self.status = message
             self.ingestion = {**(self.ingestion or {}), "stage": stage, "message": message, **values}
             # Belge haritası iş boyunca sabittir; batch başına yeniden JSON'a dökülmez.
@@ -4197,9 +4222,12 @@ class SharedKnowledgeBase:
                                      "tick": int(elapsed)}
             if done == total:
                 self._embedding_clock = None
+        metrics = dict(getattr(getattr(self, "_ingest_encoder", None), "last_metrics", {}))
+        labels = {"tokenizing": "Tokenlar hazırlanıyor", "waiting": "Model sırası bekleniyor", "inference": "Vektörler hesaplanıyor", "embedding": "Vektör batch'i tamamlandı"}
         self._progress(
-            f"E5 vektörleri hazırlanıyor: {done}/{total} · {elapsed:.1f} sn",
-            stage="mapping", done=done, total=total, embedding_stage=stage, elapsed=elapsed,
+            f"{labels.get(stage, 'Vektörleme')}: {done}/{total} · {elapsed:.1f} sn",
+            stage="embedding", done=done, total=total, embedding_stage=stage, elapsed=elapsed,
+            embedding_metrics=metrics,
             engine=f"{E5_BACKEND.upper()} / {E5_DEVICE.upper()} · {E5_THREADS} thread",
             model_file=E5_ONNX_FILE if E5_BACKEND == "onnx" else E5_DTYPE,
             rate=round(done / elapsed, 2) if elapsed > 0 else 0,
@@ -4268,6 +4296,7 @@ class SharedKnowledgeBase:
             return None
 
     def _activate(self, ns, path, candidate, kind, save_global=False, save_default=False, refresh_scope=None):
+        self._progress("Kaynak haritası oluşturuluyor…", "mapping")
         finish_started = time.perf_counter()
         profile = ns.setdefault("_ingest_profile", {})
         candidate["parents"] = dict(ns["pdf_parent_kaynaklari"])
@@ -4359,7 +4388,9 @@ class SharedKnowledgeBase:
 
     def _ingest(self, source_path, kind="uploaded", save_global=True):
         ingest_encoder = BoundE5(cancel_getter=lambda: self.ingest_cancel, progress_getter=lambda: self._embedding_progress)
+        self._ingest_encoder = ingest_encoder
         ns = self._new_namespace(ingest_encoder)
+        ns["_stage_progress"] = self._progress
         ns["_ingest_cancel"] = self.ingest_cancel
         ns["_ingest_started"] = time.perf_counter()
         activated = False
@@ -4403,12 +4434,12 @@ class SharedKnowledgeBase:
                     raise RuntimeError(status.removeprefix("❌").strip())
                 if "✅ Veritabanı başarıyla güncellendi!" in status:
                     break
-                stage = "mapping" if "vektör" in status.lower() else "extracting"
-                self._progress(status, stage)
+                # Generator metni aşama kanıtı değildir; gerçek işlem callback'i bildirir.
             else:
                 raise RuntimeError("PDF işlemi tamamlanmadan sona erdi.")
 
             preview_started = time.perf_counter()
+            self._progress("Arama indeksi hazır; PDF önizlemesi hazırlanıyor…", "preview")
             candidate = ns["ui_pdf_register"](str(target))
             ns.setdefault("_ingest_profile", {})["preview_seconds"] = time.perf_counter() - preview_started
             ns["model"] = E5
@@ -4514,8 +4545,17 @@ class SharedKnowledgeBase:
             with self.lock:
                 self.storage_ready = True
                 self.status = "❌ Ortak indeks hazırlanamadı: " + str(exc)
+                self.bootstrap_error = self.status
                 self.storage_warning = self.status
                 self.document = self.ns["arayuz_belge_json"]()
+                self._touch()
+
+        finally:
+            with self.lock:
+                # Restore/vektörleme ve aktivasyon tamamlanmadan sohbeti açma.
+                # Dosya yokluğu ve yükleme hatası ayrı sonuçlardır; yükleme sürüyor
+                # durumu hiçbir zaman boş PDF durumu olarak sunulmaz.
+                self.bootstrap_complete = True
                 self._touch()
 
     def close(self):
