@@ -133,7 +133,7 @@ const render=async data=>{
   let cancel=$('#apple-ingestion-cancel');if(!cancel){cancel=document.createElement('button');cancel.id='apple-ingestion-cancel';cancel.type='button';cancel.textContent='İptal';cancel.addEventListener('click',()=>{cancel.disabled=true;command('stop').catch(e=>error(e.message));});card.append(cancel);}
   cancel.hidden=data.busy!=='upload';cancel.disabled=data.ingestion?.cancellable===false;
   let meter=card.querySelector('progress');if(!meter){meter=document.createElement('progress');meter.setAttribute('aria-label','E5 vektörleme ilerlemesi');card.querySelector('.ai-ingestion-copy').append(meter);}
-  meter.hidden=data.busy!=='upload';const total=data.ingestion?.total||0;if(total>0&&data.ingestion?.embedding_stage==='embedding'){meter.max=total;meter.value=data.ingestion.done||0;}else meter.removeAttribute('value');
+  meter.hidden=data.ingestion?.stage!=='mapping';const total=data.ingestion?.total||0;if(total>0&&data.ingestion?.embedding_stage){meter.max=total;meter.value=data.ingestion.done||0;}else meter.removeAttribute('value');
  }
  if(data.pdf_result&&data.pdf_result.request_id!==lastPdf){lastPdf=data.pdf_result.request_id;field('#apple-pdf-view-response',data.pdf_result,'apple-pdf-page');command('page_ack',{request_id:lastPdf}).catch(e=>error(e.message));}
  ui()?.refresh();
@@ -6468,7 +6468,9 @@ button.gonder-butonu {
                 ingestionCard.dataset.reducedMotion=String(reducedMotion.matches);
                 const doc=ingestion.document;
                 putText($('strong',ingestionCard),doc?.name || ingestion.name || $('strong',ingestionCard).textContent || 'PDF');
-                putText($('small',ingestionCard),doc?.pages ? `${doc.pages} sayfa` : 'Sayfa bilgisi bekleniyor');
+                const pageCount=doc?.pages||ingestion.pages;
+                putText($('small',ingestionCard),[pageCount?`${pageCount} sayfa`:'PDF hazırlanıyor',ingestion.engine||''].filter(Boolean).join(' · '));
+                ingestionCard.title=ingestion.model_file||'';
                 putText($('.ai-ingestion-copy span',ingestionCard),ingestion.message || ({received:'PDF alındı',extracting:'Metin çıkarılıyor',mapping:'Kaynak haritası oluşturuluyor',ready:'Hazır',error:'Belge işlenemedi'})[ingestion.stage] || 'Belge hazırlanıyor');
                 const pages=$('.ai-ingestion-pages',ingestionCard);
                 if(doc && pages.dataset.documentId!==doc.id) {
