@@ -4443,7 +4443,7 @@ a.ai-source-web small {
     font: 500 11px/1 sans-serif;
     box-shadow: none;
     cursor: pointer;
-    transition: background-color 160ms ease,color 160ms ease;
+    transition: background-color 160ms ease,color 160ms ease,opacity 140ms ease;
 }
 
 #apple-chat button.ai-inline-citation:is(:hover,:focus-visible),
@@ -5602,6 +5602,19 @@ button.gonder-butonu {
 
     /* Kaynaklar ve belge görünümü */
 
+    /* Alanı koruyarak gizle: kaynak görünürken cümle/satır yer değiştirmez.
+       opacity kullanımı düğmenin Tab ile erişilebilir kalmasını sağlar. */
+    #apple-chat button.ai-inline-citation {
+        opacity: 0;
+        pointer-events: none;
+    }
+
+    #apple-chat button.ai-inline-citation.ai-citation-hover,
+    #apple-chat button.ai-inline-citation:focus-visible {
+        opacity: 1;
+        pointer-events: auto;
+    }
+
     #apple-chat .bot-row:hover > .ai-sources-footer {
         opacity: 1;
         transform: translateY(0);
@@ -6655,6 +6668,41 @@ button.gonder-butonu {
                 record.abort.abort();record.cleanup.forEach(dispose=>dispose());citationRecords.delete(message);
                 if(activeBelongsToRecord) clearSentenceHighlight();
             };
+            const citationHoverMedia=window.matchMedia('(hover:hover) and (pointer:fine)');
+            const installCitationHover = record => {
+                // Metni sarmalamadan gerçek cümle aralıklarını izle; Markdown/link/code yapısı korunur.
+                const hosts=new Map();
+                for(const target of record.hoverTargets){
+                    const host=target.row || target.block;
+                    if(!hosts.has(host))hosts.set(host,[]);
+                    hosts.get(host).push({...target,range:target.row ? null : citationRange(target.block,target.start,target.end)});
+                }
+                for(const [host,targets] of hosts){
+                    let frame=0,point=null;
+                    const clear=()=>{
+                        if(frame)cancelAnimationFrame(frame);
+                        frame=0;point=null;
+                        targets.forEach(({control})=>control.classList.remove('ai-citation-hover'));
+                    };
+                    const update=()=>{
+                        frame=0;
+                        if(!point || record.abort.signal.aborted || !host.isConnected)return;
+                        const hit=rect=>rect.width>0 && rect.height>0 && point.x>=rect.left-3 && point.x<=rect.right+3 && point.y>=rect.top-3 && point.y<=rect.bottom+3;
+                        // Yalnız üzerinde gezinilen blok ölçülür; tüm okumalar stil yazımlarından önce yapılır.
+                        const visible=targets.map(target=>[...((target.row || target.range)?.getClientRects() || []),...target.control.getClientRects()].some(hit));
+                        targets.forEach(({control},index)=>control.classList.toggle('ai-citation-hover',visible[index]));
+                    };
+                    const move=event=>{
+                        if(!citationHoverMedia.matches || event.pointerType==='touch'){clear();return;}
+                        point={x:event.clientX,y:event.clientY};
+                        if(!frame)frame=requestAnimationFrame(update);
+                    };
+                    host.addEventListener('pointermove',move,{passive:true,signal:record.abort.signal});
+                    host.addEventListener('pointerleave',clear,{signal:record.abort.signal});
+                    host.addEventListener('pointercancel',clear,{signal:record.abort.signal});
+                    record.cleanup.push(clear);
+                }
+            };
             const focusSourceCard = (key,quote='',location=null) => {
                 const body=$('.ai-sheet-body',sourceSheet);
                 const card=$$('[data-source-key]',body || document).find(element=>element.dataset.sourceKey===key);
@@ -6716,7 +6764,7 @@ button.gonder-butonu {
                 clearSentenceCitations(message);
                 normalizationCache=new Map();normalizationChars=0;
                 try {
-                const record={data,abort:new AbortController(),cleanup:[],controls:[],units:[]};
+                const record={data,abort:new AbortController(),cleanup:[],controls:[],units:[],hoverTargets:[]};
                 const signal=record.abort.signal;
                 const sources=(data.sources || []).filter(source=>source.kind==='web' ? Boolean(safeUrl(source.url)) : source.kind==='pdf' && source.role==='cited' && data.source_kind!=='retrieved' && Number.isInteger(source.parent_id));
                 const bind=(control,block,start,end,source,quote='',location=null)=>{
@@ -6744,6 +6792,7 @@ button.gonder-butonu {
                         openSources(data,control,{key:citationSourceKey(source),quote,location});
                     },{signal});
                     record.controls.push(control);
+                    if(control.classList.contains('ai-inline-citation'))record.hoverTargets.push({control,block,start,end,row:location?.table_row ? block.closest('tr') : null});
                 };
                 const paragraphs=$$('p,li,td,blockquote',message).filter(block=>!block.closest('pre,code') && !block.querySelector('p,li,td,blockquote'));
                 const pdfs=sources.filter(source=>source.kind==='pdf');
@@ -6825,6 +6874,7 @@ button.gonder-butonu {
                         record.cleanup.push(()=>button.remove());bind(button,block,sentence.start,end,source,quote,location);
                     }
                 }
+                installCitationHover(record);
                 record.text=citationText(message).text;
                 citationRecords.set(message,record);
                 sourceCoverage.set(data.id,{total:record.units.length,covered:record.units.filter(unit=>unit.sources.size>0).length});
