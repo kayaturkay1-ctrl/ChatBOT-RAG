@@ -3347,25 +3347,51 @@ _model_started = time.perf_counter()
 
 class OnnxE5:
     """E5 transformer çıktısına masked mean pooling ve L2 normalizasyon uygular."""
-    def __init__(self, path):
+    def __init__(self, path, progress=None):
+        notify = progress or (lambda message: None)
+        started = time.perf_counter()
+        self.load_profile = {}
+        notify("E5 çalışma kütüphaneleri yükleniyor…")
         import onnxruntime as ort
         ort.disable_telemetry_events()
         from transformers import AutoTokenizer
         from huggingface_hub import hf_hub_download
+        from huggingface_hub.errors import LocalEntryNotFoundError
+        self.load_profile["imports_seconds"] = time.perf_counter() - started
         local = Path(path).is_dir()
-        model_file = str(Path(path) / E5_ONNX_FILE) if local else hf_hub_download(path, E5_ONNX_FILE, revision=E5_REVISION)
-        self.tokenizer = AutoTokenizer.from_pretrained(path, revision=E5_REVISION)
+        phase = time.perf_counter()
+        notify("E5 model dosyası okunuyor…")
+        if local:
+            model_file = str(Path(path) / E5_ONNX_FILE)
+        else:
+            try:
+                model_file = hf_hub_download(path, E5_ONNX_FILE, revision=E5_REVISION, local_files_only=True)
+            except LocalEntryNotFoundError:
+                notify("E5 model dosyası indiriliyor…")
+                model_file = hf_hub_download(path, E5_ONNX_FILE, revision=E5_REVISION)
+        self.load_profile["model_file_seconds"] = time.perf_counter() - phase
+        phase = time.perf_counter()
+        notify("E5 tokenizer yükleniyor…")
+        try:
+            self.tokenizer = AutoTokenizer.from_pretrained(path, revision=E5_REVISION, local_files_only=True)
+        except OSError:
+            self.tokenizer = AutoTokenizer.from_pretrained(path, revision=E5_REVISION)
+        self.load_profile["tokenizer_seconds"] = time.perf_counter() - phase
         self.tokenizer_lock = threading.RLock()
         options = ort.SessionOptions()
         options.intra_op_num_threads = E5_THREADS
         options.inter_op_num_threads = 1
         options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
         options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+        phase = time.perf_counter()
+        notify("E5 hesaplama oturumu hazırlanıyor…")
         self.session = ort.InferenceSession(model_file, sess_options=options, providers=["CPUExecutionProvider"])
         self.inputs = {i.name: i.type for i in self.session.get_inputs()}
         outputs = self.session.get_outputs()
         self.output = next((o for o in outputs if o.name == "last_hidden_state"), outputs[0])
         self.dimension = int(self.output.shape[-1])
+        self.load_profile["session_seconds"] = time.perf_counter() - phase
+        self.load_profile["total_seconds"] = time.perf_counter() - started
 
     def get_sentence_embedding_dimension(self):
         return self.dimension
@@ -3376,17 +3402,43 @@ class OnnxE5:
             tokens = self.tokenizer(texts, padding=False, truncation=True, max_length=512)
         return [{name: values[i] for name, values in tokens.items()} for i in range(len(texts))]
 
-    def encode_prepared(self, rows, normalize_embeddings=False, **options):
-        with self.tokenizer_lock:
-            tokens = self.tokenizer.pad(rows, padding=True, return_tensors="np")
-        return self._forward(tokens, normalize_embeddings, options)
+    def _pad_prepared(self, rows):
+        # E5 girdileri zaten tokenize edildi. Her batch'te genel tokenizer.pad
+        # yolunun liste/dict/tensor dönüşümlerini tekrarlamak yerine doğrudan
+        # ONNX'in istediği bitişik NumPy tamponlarını oluştur.
+        fields = set(self.inputs) | {"attention_mask"}
+        side = self.tokenizer.padding_side
+        if not fields <= {"input_ids", "attention_mask", "token_type_ids"} or side not in ("left", "right"):
+            with self.tokenizer_lock:
+                return self.tokenizer.pad(rows, padding=True, return_tensors="np")
+        lengths = [len(row["input_ids"]) for row in rows]
+        width = max(lengths)
+        tokens = {}
+        for name in fields:
+            pad = self.tokenizer.pad_token_id if name == "input_ids" else (
+                self.tokenizer.pad_token_type_id if name == "token_type_ids" else 0)
+            dtype = np.int32 if self.inputs.get(name) == "tensor(int32)" else np.int64
+            values = np.full((len(rows), width), pad, dtype=dtype)
+            for i, (row, length) in enumerate(zip(rows, lengths)):
+                target = slice(0, length) if side == "right" else slice(width - length, width)
+                source = row.get(name)
+                values[i, target] = source if source is not None else (1 if name == "attention_mask" else 0)
+            tokens[name] = values
+        return tokens
+
+    def encode_prepared(self, rows, normalize_embeddings=False, timings=None, **options):
+        started = time.perf_counter()
+        tokens = self._pad_prepared(rows)
+        if timings is not None:
+            timings["batch_prepare_seconds"] += time.perf_counter() - started
+        return self._forward(tokens, normalize_embeddings, options, timings)
 
     def encode(self, texts, normalize_embeddings=False, **options):
         with getattr(self, "tokenizer_lock", nullcontext()):
             tokens = self.tokenizer(texts, padding=True, truncation=True, max_length=512, return_tensors="np")
         return self._forward(tokens, normalize_embeddings, options)
 
-    def _forward(self, tokens, normalize_embeddings, options):
+    def _forward(self, tokens, normalize_embeddings, options, timings=None):
         unsupported = set(options) - {"batch_size", "show_progress_bar", "convert_to_numpy"}
         if unsupported:
             raise ValueError(f"ONNX için desteklenmeyen encode ayarları: {sorted(unsupported)}")
@@ -3398,15 +3450,92 @@ class OnnxE5:
             if value is None:
                 raise ValueError(f"ONNX model girdisi eksik: {name}")
             feed[name] = np.asarray(value, dtype=np.int64 if kind == "tensor(int64)" else np.int32)
+        run_started = time.perf_counter()
         hidden = self.session.run([self.output.name], feed)[0]
+        pool_started = time.perf_counter()
+        if timings is not None:
+            timings["onnx_run_seconds"] += pool_started - run_started
         if hidden.ndim == 3:
             mask = tokens["attention_mask"].astype(np.float32)
-            vectors = np.einsum("bsh,bs->bh", hidden, mask, optimize=True) / np.maximum(mask.sum(axis=1, keepdims=True), 1)
+            # İki operand için her çağrıda contraction planı çıkarmaya gerek yok.
+            # Aynı masked mean pooling, ara bölme/normalizasyon kopyaları olmadan.
+            vectors = np.einsum("bsh,bs->bh", hidden, mask, optimize=False)
+            np.divide(vectors, np.maximum(mask.sum(axis=1, keepdims=True), 1), out=vectors)
         else:
-            vectors = np.asarray(hidden, dtype=np.float32)
+            vectors = np.array(hidden, dtype=np.float32, copy=True) if normalize_embeddings else np.asarray(hidden, dtype=np.float32)
         if normalize_embeddings:
-            vectors = vectors / np.maximum(np.linalg.norm(vectors, axis=1, keepdims=True), 1e-12)
+            np.divide(vectors, np.maximum(np.linalg.norm(vectors, axis=1, keepdims=True), 1e-12), out=vectors)
+        if timings is not None:
+            timings["pooling_seconds"] += time.perf_counter() - pool_started
         return np.ascontiguousarray(vectors, dtype=np.float32)
+
+
+class LazyE5:
+    """Process başına tek model yüklemesi; hazır indeks okuma ile paralel ilerler."""
+    def __init__(self, factory, dimension=None):
+        self.factory, self.dimension = factory, dimension
+        self.lock = threading.RLock()
+        self.ready = threading.Event()
+        self.worker = None
+        self.value = self.error = None
+        self.started = self.finished = None
+        self.message = "Model henüz başlatılmadı."
+
+    def _notify(self, message):
+        with self.lock:
+            self.message = message
+
+    def _load(self):
+        try:
+            value = self.factory(self._notify)
+            if self.dimension is not None and int(value.get_sentence_embedding_dimension()) != self.dimension:
+                raise ValueError("E5 model boyutu kayıtlı model tanımıyla uyuşmuyor.")
+            with self.lock:
+                self.value = value
+                self.message = "E5 modeli hazır."
+        except Exception as error:
+            with self.lock:
+                self.error = error
+                self.message = "E5 modeli yüklenemedi."
+        finally:
+            with self.lock:
+                self.finished = time.perf_counter()
+                self.ready.set()
+
+    def start(self):
+        with self.lock:
+            if self.worker is None:
+                self.started = time.perf_counter()
+                self.worker = threading.Thread(target=self._load, name="shared-e5-load", daemon=True)
+                try:
+                    self.worker.start()
+                except Exception as error:
+                    self.error = error
+                    self.message = "E5 yükleme işçisi başlatılamadı."
+                    self.finished = time.perf_counter()
+                    self.ready.set()
+
+    def get(self, cancel=None):
+        self.start()
+        while not self.ready.wait(.05):
+            if cancel is not None and cancel.is_set():
+                raise IngestionCancelled("İşlem iptal edildi.")
+        if cancel is not None and cancel.is_set():
+            raise IngestionCancelled("İşlem iptal edildi.")
+        if self.error is not None:
+            raise RuntimeError("E5 modeli yüklenemedi: " + str(self.error)) from self.error
+        return self.value
+
+    def get_sentence_embedding_dimension(self):
+        # E5-base boyutu biliniyor; boş FAISS oluşturmak için ağırlıkları yükleme.
+        return self.dimension if self.dimension is not None else self.get().get_sentence_embedding_dimension()
+
+    def snapshot(self):
+        with self.lock:
+            return {"ready": self.ready.is_set() and self.error is None,
+                    "message": self.message,
+                    "seconds": (self.finished or time.perf_counter()) - self.started if self.started is not None else 0.0,
+                    "profile": dict(getattr(self.value, "load_profile", {}))}
 
 
 if E5_BACKEND == "torch":
@@ -3431,11 +3560,11 @@ else:
     if os.getenv("E5_DEVICE", "cpu") != "cpu":
         raise ValueError("Bu ONNX profili CPU içindir; CUDA için E5_BACKEND=torch seçin.")
     E5_MODEL_PATH = os.getenv("E5_ONNX_MODEL", "onnx-community/multilingual-e5-base-ONNX")
-    _E5_MODEL = OnnxE5(E5_MODEL_PATH)
-print(f"E5 modeli yüklendi: {E5_MODEL_PATH} · {E5_BACKEND}/{E5_DEVICE} · {time.perf_counter() - _model_started:.2f}s")
+    dimension = 768 if E5_MODEL_PATH in ("onnx-community/multilingual-e5-base-ONNX", "intfloat/multilingual-e5-base") else None
+    _E5_MODEL = LazyE5(lambda progress: OnnxE5(E5_MODEL_PATH, progress), dimension=dimension)
+print(f"E5 yapılandırıldı: {E5_MODEL_PATH} · {E5_BACKEND}/{E5_DEVICE}")
 _E5_LOCK = threading.Condition()
 _E5_WAITERS = deque()
-print("E5 modeli hazır.")
 
 
 # [D13] Yol + boyut + mtime + ctime dosya imzasıdır. Değişen dosya eski payload’ı kullanamaz.
@@ -3509,8 +3638,11 @@ def embedding_turn(cancel=None):
 
 class DirectE5:
     """Tek model; eş metinleri bir kez hesapla, FAISS satır sırasını koru."""
-    loaded = True
     device = E5_DEVICE
+
+    @property
+    def loaded(self):
+        return not isinstance(_E5_MODEL, LazyE5) or _E5_MODEL.snapshot()["ready"]
 
     def __init__(self):
         self.cache = OrderedDict()
@@ -3532,6 +3664,15 @@ class DirectE5:
         if cancel is not None and cancel.is_set():
             raise IngestionCancelled("İşlem iptal edildi.")
 
+        model_started = time.perf_counter()
+        if isinstance(_E5_MODEL, LazyE5):
+            if progress and not self.loaded:
+                progress("model_loading", 0, len(texts), time.perf_counter() - started)
+            encoder = _E5_MODEL.get(cancel)
+        else:
+            encoder = _E5_MODEL
+        model_wait = time.perf_counter() - model_started
+
         options = dict(kwargs)
         options.setdefault("show_progress_bar", False)
         options["convert_to_numpy"] = True
@@ -3547,7 +3688,9 @@ class DirectE5:
                      cached=0, encoded=0, batches=0, queue_seconds=0.0, inference_seconds=0.0,
                      backend=E5_BACKEND, device=E5_DEVICE, batch_size=batch_size, threads=E5_THREADS,
                      model=E5_MODEL_PATH, model_file=E5_ONNX_FILE if E5_BACKEND == "onnx" else E5_DTYPE,
-                     tokenize_seconds=0.0, input_tokens=0, padded_tokens=0)
+                     tokenize_seconds=0.0, input_tokens=0, padded_tokens=0,
+                     batch_prepare_seconds=0.0, onnx_run_seconds=0.0, pooling_seconds=0.0)
+        stats["model_wait_seconds"] = model_wait
         stats["token_duplicates"] = 0
         output = np.empty((len(texts), self.get_sentence_embedding_dimension()), dtype=np.float32)
         missing, done = [], 0
@@ -3566,11 +3709,11 @@ class DirectE5:
         # Sıralama yalnız hesaplamaya aittir; sonuçlar orijinal child satırlarına yazılır.
         missing.sort(key=len)
         prepared = None
-        if missing and E5_BACKEND == "onnx" and isinstance(_E5_MODEL, OnnxE5):
+        if missing and E5_BACKEND == "onnx" and isinstance(encoder, OnnxE5):
             if progress:
                 progress("tokenizing", done, len(texts), time.perf_counter() - started)
             token_started = time.perf_counter()
-            rows = _E5_MODEL.prepare(missing)
+            rows = encoder.prepare(missing)
             order = sorted(range(len(rows)), key=lambda i: len(rows[i]["input_ids"]))
             missing = [missing[i] for i in order]
             prepared = [rows[i] for i in order]
@@ -3588,7 +3731,8 @@ class DirectE5:
                     stats["token_duplicates"] += 1
             missing, prepared = kept_texts, kept_rows
             stats["tokenize_seconds"] = time.perf_counter() - token_started
-            del rows, order
+            # Token kimliklerini içeren dedup anahtarları çıkarım boyunca RAM'de kalmasın.
+            del rows, order, seen, kept_texts, kept_rows
 
         # Query tek elemanlıdır; PDF ingestion ise batch'lenir. Böylece global model
         # RAM/GPU'da kalırken PDF ilerlemesi ve iptal kontrolü korunur.
@@ -3611,10 +3755,10 @@ class DirectE5:
                     try:
                         with torch.inference_mode() if E5_BACKEND == "torch" else nullcontext():
                             if prepared is None:
-                                part = _E5_MODEL.encode(batch, batch_size=len(batch), **options)
+                                part = encoder.encode(batch, batch_size=len(batch), **options)
                             else:
                                 token_rows = prepared[start:start + len(batch)]
-                                part = _E5_MODEL.encode_prepared(token_rows, batch_size=len(batch), **options)
+                                part = encoder.encode_prepared(token_rows, batch_size=len(batch), timings=stats, **options)
                                 lengths = [len(row["input_ids"]) for row in token_rows]
                                 stats["input_tokens"] += sum(lengths)
                                 stats["padded_tokens"] += max(lengths) * len(lengths)
@@ -3937,6 +4081,8 @@ class SharedKnowledgeBase:
         self.storage_ready = False
         self.bootstrap_complete = False
         self.bootstrap_error = ""
+        self.bootstrap_started = time.perf_counter()
+        self.bootstrap_profile = {}
         self.storage_warning = ""
         self.status = "Ortak indeks yükleniyor…"
         self.ingestion = None
@@ -3948,6 +4094,13 @@ class SharedKnowledgeBase:
         self._retired = {}
         self._lease_idle = threading.Event()
         self._lease_idle.set()
+
+        # Model dosyası ve hazır PDF indeksi birbirini beklemeden hazırlanabilir.
+        if isinstance(_E5_MODEL, LazyE5) and (
+            (self.default_pdf and self.default_pdf.is_file()) or
+            (self.store and self.store._path("global").is_file())
+        ):
+            _E5_MODEL.start()
 
         initial_folder = self.folder / uuid.uuid4().hex
         initial_folder.mkdir()
@@ -3991,7 +4144,7 @@ class SharedKnowledgeBase:
         with self.lock:
             if self.closed:
                 raise ValueError("Uygulama kapatıldı.")
-            if not self.storage_ready:
+            if not self.storage_ready or not self.bootstrap_complete:
                 raise ValueError("Ortak PDF indeksi hazırlanıyor; lütfen bekleyin.")
             ns = self.ns
             key = id(ns)
@@ -4028,9 +4181,11 @@ class SharedKnowledgeBase:
                 # alanında zaten bulunur. Wire kopyası tekrarlarını ID'ye indirger.
                 "_document_descriptor": self.ns.get("_document_descriptor"),
                 "status": self.status,
-                "storage_ready": self.storage_ready,
+                "storage_ready": self.storage_ready and self.bootstrap_complete,
                 "bootstrap_complete": self.bootstrap_complete,
                 "bootstrap_error": self.bootstrap_error,
+                "startup_profile": dict(self.bootstrap_profile),
+                "model_loading": _E5_MODEL.snapshot() if isinstance(_E5_MODEL, LazyE5) else {"ready": True},
                 "storage_warning": self.storage_warning,
                 "default_available": bool(self.default_pdf and self.default_pdf.is_file()),
                 "active_kind": self.active_kind,
@@ -4079,7 +4234,7 @@ class SharedKnowledgeBase:
             if self.busy:
                 shutil.rmtree(incoming_dir, ignore_errors=True)
                 raise ValueError("Ortak PDF güncellemesi zaten devam ediyor.")
-            if not self.storage_ready:
+            if not self.storage_ready or not self.bootstrap_complete:
                 shutil.rmtree(incoming_dir, ignore_errors=True)
                 raise ValueError("Ortak indeks henüz hazırlanıyor; lütfen bekleyin.")
             self.busy = "upload"
@@ -4125,7 +4280,7 @@ class SharedKnowledgeBase:
         with self.lock:
             if self.busy:
                 raise ValueError("Ortak PDF güncellemesi zaten devam ediyor.")
-            if not self.storage_ready:
+            if not self.storage_ready or not self.bootstrap_complete:
                 raise ValueError("Ortak indeks henüz hazırlanıyor; lütfen bekleyin.")
             self.busy = "upload"
             self.ingest_owner = owner
@@ -4223,7 +4378,7 @@ class SharedKnowledgeBase:
             if done == total:
                 self._embedding_clock = None
         metrics = dict(getattr(getattr(self, "_ingest_encoder", None), "last_metrics", {}))
-        labels = {"tokenizing": "Tokenlar hazırlanıyor", "waiting": "Model sırası bekleniyor", "inference": "Vektörler hesaplanıyor", "embedding": "Vektör batch'i tamamlandı"}
+        labels = {"model_loading": "E5 modeli yükleniyor", "tokenizing": "Tokenlar hazırlanıyor", "waiting": "Model sırası bekleniyor", "inference": "Vektörler hesaplanıyor", "embedding": "Vektör batch'i tamamlandı"}
         self._progress(
             f"{labels.get(stage, 'Vektörleme')}: {done}/{total} · {elapsed:.1f} sn",
             stage="embedding", done=done, total=total, embedding_stage=stage, elapsed=elapsed,
@@ -4247,7 +4402,7 @@ class SharedKnowledgeBase:
         if clock["tick"] == int(elapsed):
             return
         clock["tick"] = int(elapsed)
-        labels = {"tokenizing": "Tokenlar hazırlanıyor", "waiting": "Model sırası bekleniyor",
+        labels = {"model_loading": "E5 modeli yükleniyor", "tokenizing": "Tokenlar hazırlanıyor", "waiting": "Model sırası bekleniyor",
                   "inference": "Model hesaplıyor", "embedding": "Batch tamamlandı"}
         phase_seconds = now - clock["phase_start"]
         message = f"{labels.get(clock['phase'], 'E5')}: {clock['done']}/{clock['total']} · {elapsed:.1f} sn"
@@ -4551,6 +4706,26 @@ class SharedKnowledgeBase:
                 self._touch()
 
         finally:
+            self.bootstrap_profile["document_seconds"] = time.perf_counter() - self.bootstrap_started
+            model_wait_started = time.perf_counter()
+            if not self.bootstrap_error and self.active_name and isinstance(_E5_MODEL, LazyE5):
+                try:
+                    if not E5.loaded:
+                        with self.lock:
+                            self.status = "PDF indeksi hazır; E5 modeli hazırlanıyor…"
+                            self.ingestion = {**(self.ingestion or {}), "stage": "model_loading", "message": self.status}
+                            self._touch()
+                    _E5_MODEL.get(self.ingest_cancel)
+                    with self.lock:
+                        self.status = "Hazır."
+                        self.ingestion = {**(self.ingestion or {}), "stage": "ready", "message": "Hazır"}
+                except Exception as exc:
+                    with self.lock:
+                        self.bootstrap_error = "E5 modeli hazırlanamadı: " + str(exc)
+                        self.storage_warning = self.bootstrap_error
+                        self.status = self.bootstrap_error
+            self.bootstrap_profile["model_wait_after_document_seconds"] = time.perf_counter() - model_wait_started
+            self.bootstrap_profile["total_seconds"] = time.perf_counter() - self.bootstrap_started
             with self.lock:
                 # Restore/vektörleme ve aktivasyon tamamlanmadan sohbeti açma.
                 # Dosya yokluğu ve yükleme hatası ayrı sonuçlardır; yükleme sürüyor
