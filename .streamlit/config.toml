@@ -1,5 +1,6 @@
-[server]
-maxUploadSize = 25
-
-[browser]
-gatherUsageStats = false
+# Cloud uygulamayı `streamlit run` ile başlatır; app.py içindeki CLI ayarları
+# o yolda çalışmaz. Bu dosya GitHub deposunun kökündeki .streamlit içinde olmalı.
+[runner]
+# Her fragment sonundaki zorunlu tam bellek taramasını kaldır.
+# Python'un normal otomatik çöp toplaması ve kaynak temizleme kodları devam eder.
+postScriptGC = false
