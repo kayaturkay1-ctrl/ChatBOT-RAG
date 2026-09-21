@@ -1,6 +1,7 @@
 # Streamlit girişi: ortak PDF/FAISS + kullanıcı başına ayrı sohbet oturumu.
 from pathlib import Path
 import os
+import time
 
 import streamlit as st
 import streamlit.components.v1 as components
@@ -20,7 +21,7 @@ from frontend import component_directory
 ROOT = Path(__file__).resolve().parent
 # Üç dosya birlikte güncellenmelidir: yeni runtime fark protokolü eski JS ile karıştırılmamalı.
 # Şema anahtarı, hot-reload sırasında eski Session/component nesnesinin tekrar kullanılmasını önler.
-SESSION_SCHEMA_VERSION = "2026-09-21-e5-startup-overlap-v13"
+SESSION_SCHEMA_VERSION = "2026-09-21-cloud-startup-v14"
 
 
 @st.cache_resource
@@ -81,7 +82,10 @@ def pdf_upload_dialog():
                                 disabled=bool(shared["busy"] or session.busy or not shared["storage_ready"]))
     profile = (shared.get("ingestion") or {}).get("profile")
     with st.expander("Açılış süreleri"):
-        st.json({"startup": shared["startup_profile"], "model": shared["model_loading"]})
+        st.json({"startup": shared["startup_profile"], "model": shared["model_loading"],
+                 "app_initialization_seconds": st.session_state.get("_app_initialization_seconds"),
+                 "post_script_gc": st.get_option("runner.postScriptGC"),
+                 "refresh_seconds": STUDIO_REFRESH_SECONDS})
     if profile:
         with st.expander("Son PDF işleminin süreleri"):
             st.json(profile)
@@ -105,11 +109,29 @@ def pdf_upload_dialog():
 # Fragment bütün uygulamayı değil bu bileşeni yoklar. Asıl hesaplama Session işçilerindedir.
 # [D48] 250 ms (4 Hz) metni iri sıçramalarla gösteriyordu. 100 ms'de küçük
 # fark paketleri alınır; değişiklik yoksa motor yalnız heartbeat üretir.
-@st.fragment(run_every=0.1)
+def studio_refresh_interval():
+    # 100 ms yalnız bu kullanıcının canlı cevabı/ek dosya isteği için gereklidir.
+    # Model/PDF başlangıcında ve boşta 1 Hz yeterlidir; her ziyaretçi için
+    # saniyede on Streamlit çalıştırması E5 ile aynı CPU'yu tüketmesin.
+    session = st.session_state.get("research_session")
+    if session is None or not session.knowledge.bootstrap_complete or session.knowledge.busy:
+        return 1.0
+    return 0.1 if session.busy or session.pending_view is not None or (
+        session.viewer_worker is not None and session.viewer_worker.is_alive()) else 1.0
+
+
+STUDIO_REFRESH_SECONDS = studio_refresh_interval()
+
+
+@st.fragment(run_every=STUDIO_REFRESH_SECONDS)
 def studio():
     # OPTİMİZASYON: yalnız bu fragment yenilenir; PDF/model yükleme cache'tedir.
     # Hazır sunucu durumunun tarayıcıya ulaşması bu yoklama aralığını da bekleyebilir.
     session = st.session_state.research_session
+    # Sadece durum değişince tam rerun: yeni fragment doğru hızla kaydolur.
+    # Her heartbeat'te yeniden kurulum veya model/PDF başlatma yapılmaz.
+    if studio_refresh_interval() != STUDIO_REFRESH_SECONDS:
+        st.rerun()
     shared = session.knowledge.snapshot_for(session)
     # Ana bileşen ilk kez yalnız bootstrap tamamlanınca oluşturulur. Böylece
     # hazır default PDF varken boş belge ekranı önce çizilip sonra değiştirilmez.
@@ -125,6 +147,8 @@ def studio():
                 status.caption(f"{ingestion['pages']} sayfa")
             if ingestion.get("embedding_stage") and ingestion.get("total", 0) > 0:
                 status.progress(min(1.0, ingestion.get("done", 0) / ingestion["total"]))
+            if shared["startup_profile"].get("reindexed"):
+                status.caption("Kullanılabilir hazır indeks bulunamadı; PDF indeksi yeniden oluşturuluyor.")
             status.caption("Belge hazır olduğunda sohbet otomatik açılacak.")
         return
     if shared["bootstrap_error"] and not st.session_state.get("_startup_recovery"):
@@ -190,8 +214,10 @@ def main():
         # Model import'u ilk ekrandan önce sessizce bekletmesin; sıcak process'te
         # Python import cache'i ve ortak kaynak cache'i aynı modeli/indeksi kullanır.
         with st.spinner("Model ve ortak PDF başlatılıyor…", show_time=True):
+            initialization_started = time.perf_counter()
             from engine import Session
             st.session_state.research_session = Session(shared_knowledge_base(SESSION_SCHEMA_VERSION))
+            st.session_state["_app_initialization_seconds"] = time.perf_counter() - initialization_started
 
     studio()
     if st.session_state.get("_pdf_dialog_open"):
