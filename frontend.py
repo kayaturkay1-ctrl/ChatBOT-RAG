@@ -5615,7 +5615,8 @@ button.gonder-butonu {
 
     #apple-chat button.ai-inline-citation {
         position: absolute;
-        inset-inline-end: calc(var(--citation-slot,0) * 28px);
+        /* Simge cümlenin bitişinden sonra durur; son harfleri örtmez. */
+        inset-inline-start: calc(4px + var(--citation-slot,0) * 28px);
         top: 50%;
         translate: 0 -50%;
         width: 26px;
