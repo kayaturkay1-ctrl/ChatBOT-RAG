@@ -4840,8 +4840,9 @@ class Session:
     # [D02–D03] İlk bağlantıda tam durum, sonra yalnız değişen alanlar gönderilir.
     # Sürüm aynıysa geçmiş satırlarına dokunmadan küçük heartbeat dönülür.
     # Aynı soru sürerken runtime_patch büyük PDF haritasını yeniden taşımayı önler.
-    def snapshot(self, incremental=False):
-        shared = self.knowledge.snapshot_for(self)
+    def snapshot(self, incremental=False, *, shared=None):
+        # Streamlit aynı turda aldığı ortak durumu iletebilir; bağımsız çağrılar yine kendileri okur.
+        shared = self.knowledge.snapshot_for(self) if shared is None else shared
         def transport_copy(payload):
             # [D40] Aynı PDF'nin büyük outline/konum haritasını her yeni soruda
             # runtime + mesaj telemetrisi içinde yeniden kopyalayıp gönderme.
