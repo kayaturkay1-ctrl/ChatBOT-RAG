@@ -1,4 +1,4 @@
-"""Mevcut HTML/CSS/JS tasarımı tek Python dosyasında saklanır."""
+,"""Mevcut HTML/CSS/JS tasarımı tek Python dosyasında saklanır."""
 import hashlib,os,tempfile
 from pathlib import Path
 # JavaScript açıklamaları ilgili kodun yanındadır: D26–D34, D37, D39–D41, D44–D54.
@@ -13,7 +13,7 @@ ASSETS = {
 (()=>{'use strict';
 const $=s=>document.querySelector(s),ui=()=>window.researchFrontend,uid=()=>crypto.randomUUID();
 let ready=false,flight=null,queue=[],pendingRender=null,rendering=false,resyncing=false,latest=null,revision=-1,reset='',photo='',doc='',runtime='',lastError='',lastPdf='',lastHeight=0,sending=false,uploading=false;
-let lastSelectedPdfId='',renderedRows=null,lastIngestion=null;
+let lastSelectedPdfId='',renderedRows=null,lastIngestion=null,lastIngestionContext='';
 let descriptorRaw=null,descriptor=null,composerPdfId='';
 // DÜZELTME [D33]: sunucu ACK'si gelmeden ilk karede soru ve bekleme durumu gösterilir.
 // Geçici satırlar sunucu geçmişine yazılmaz; command_id ile tek kez uzlaştırılır.
@@ -114,9 +114,11 @@ const render=async data=>{
  if(nextRuntime!==runtime){runtime=nextRuntime;field('#apple-runtime-state',nextRuntime?.phase?nextRuntime:{id:'idle-'+data.reset_id,phase:'ready'},'apple-runtime-update');}
  if(data.document!==doc){doc=data.document;field('#apple-document-state',doc,'apple-document-update');}
  if(data.native_pdf_upload){const label=$('#apple-pdf-upload .upload-drop span:last-child');if(label&&label.textContent!=='PDF yükle / değiştir')label.textContent='PDF yükle / değiştir';}
- if(data.ingestion!==lastIngestion){lastIngestion=data.ingestion;ui()?.ingestion?.(data.ingestion);diagnostics.lastPdf=data.ingestion?.profile||diagnostics.lastPdf;}
+ // PDF bildirimi sohbet busy durumuna bağlı değildir. Tam sync eski sonucu yeniden oynatamaz.
+ const ingestionContext=data.busy||'';
+ if(data.ingestion!==lastIngestion||ingestionContext!==lastIngestionContext){lastIngestion=data.ingestion;lastIngestionContext=ingestionContext;ui()?.ingestion?.(data.ingestion,{active:data.busy==='upload',chat:data.busy==='chat'});diagnostics.lastPdf=data.ingestion?.profile||diagnostics.lastPdf;}
  if(data.photo!==photo){photo=data.photo;field('#apple-photo-state',photo,'apple-photo-update');}
- $('#apple-update-status textarea').value=data.status||'';if($('#request-log').value!==data.request_log)$('#request-log').value=data.request_log||'';
+ if($('#apple-update-status textarea').value!==(data.status||''))$('#apple-update-status textarea').value=data.status||'';if($('#request-log').value!==data.request_log)$('#request-log').value=data.request_log||'';
  if($('#token-card')._html!==data.token_card){$('#token-card').innerHTML=data.token_card||'';$('#token-card')._html=data.token_card;}
  setDisabled('.gonder-butonu',Boolean(pendingSend)||Boolean(data.busy)||!data.storage_ready);
  setDisabled('#apple-pdf-upload input',Boolean(pendingSend)||Boolean(data.busy)||!data.storage_ready);
@@ -273,7 +275,7 @@ post('streamlit:componentReady',{apiVersion:1});height();
                     <button class="apple-command-item" data-command="pdf"><span class="apple-command-icon">▱</span><span class="apple-command-label">PDF değiştir</span><span class="apple-command-hint">Dosya seç</span></button>
                     <button class="apple-command-item" data-command="clear"><span class="apple-command-icon">⌫</span><span class="apple-command-label">Sohbeti temizle</span><span class="apple-command-hint">Yeni başlangıç</span></button>
                     <button class="apple-command-item" data-command="memory"><span class="apple-command-icon">◉</span><span class="apple-command-label">Hafızayı aç / kapat</span><span class="apple-command-hint">Son mesajlar</span></button>
-                    <button class="apple-command-item" data-command="detail"><span class="apple-command-icon">≡</span><span class="apple-command-label">Detay seviyesini değiştir</span><span class="apple-command-hint">İdeal / Detaylı</span></button>
+                    <button class="apple-command-item" data-command="detail"><span class="apple-command-icon">≡</span><span class="apple-command-label">Detay seviyesini değiştir</span><span class="apple-command-hint">Standart / Detaylı</span></button>
                     <button class="apple-command-item" data-command="inspector"><span class="apple-command-icon">◫</span><span class="apple-command-label">Inspector'ı aç / kapat</span><span class="apple-command-hint">Yan panel</span></button>
                     <button class="apple-command-item" data-command="theme"><span class="apple-command-icon">◐</span><span class="apple-command-label">Koyu / açık tema</span><span class="apple-command-hint">Görünüm</span></button>
                 </div>
@@ -287,21 +289,21 @@ post('streamlit:componentReady',{apiVersion:1});height();
 <div id="apple-user-home" class="row apple-main-row apple-home-collapsed"><section class="column apple-chat-column">
 <div id="apple-chat" class="chatbot block" data-testid="chatbot"><button class="transport-field" id="native-clear" aria-label="Sohbeti temizle">Temizle</button><div class="bubble-wrap" role="log" aria-label="Sohbet"><div class="placeholder-content"><div class="placeholder"><div class="apple-empty-state"><div class="apple-intelligence-orb"><span></span></div><strong>Bir PDF ekleyerek başlayın</strong><div class="apple-example-prompts"><button class="apple-example-chip" data-empty-action="upload">PDF ekle</button></div></div></div></div></div></div>
 <div id="apple-composer" class="row chatgpt-composer"><button class="composer-plus" type="button" aria-label="Dosya ekle">＋</button><div class="mesaj-kutusu block"><textarea rows="2" placeholder="Mesajınızı yazın..." aria-label="Mesajınızı yazın"></textarea></div>
-<div id="apple-model-controls"><label><input type="radio" name="apple-model-controls" value="1" checked>GPT-5.6 Luna</label><label><input type="radio" name="apple-model-controls" value="0" >GPT-4o-mini</label></div><div id="apple-detail-controls"><label><input type="radio" name="apple-detail-controls" value="İdeal" checked>İdeal</label><label><input type="radio" name="apple-detail-controls" value="Detaylı" >Detaylı</label><label><input type="radio" name="apple-detail-controls" value="Çok Detaylı" >Çok Detaylı</label></div>
+<div id="apple-model-controls"><label><input type="radio" name="apple-model-controls" value="1" checked>GPT-5.6 Luna</label><label><input type="radio" name="apple-model-controls" value="0" >GPT-4o-mini</label></div><div id="apple-detail-controls"><label><input type="radio" name="apple-detail-controls" value="İdeal" checked>Standart</label><label><input type="radio" name="apple-detail-controls" value="Detaylı" >Detaylı</label><label><input type="radio" name="apple-detail-controls" value="Çok Detaylı" >Çok Detaylı</label></div>
 <div class="block" id="apple-reasoning-widget"><button type="button" id="apple-settings-trigger" aria-haspopup="dialog" aria-expanded="false" aria-controls="apple-settings-popover" aria-label="Model ve detay ayarları">
-  <span id="apple-summary-model">GPT-5.6 Luna</span><span id="apple-summary-detail">İdeal</span><svg class="apple-summary-arrow" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
+  <span id="apple-summary-model">GPT-5.6 Luna</span><span id="apple-summary-detail">Standart</span><svg class="apple-summary-arrow" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
 </button>
 <div id="apple-settings-popover" class="apple-reasoning-card" popover="manual" role="dialog" aria-label="Model ve detay ayarları" hidden>
   <div class="apple-reasoning-head">
 <span class="apple-reasoning-bolt" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="m13 3-8 11h6l-1 7 9-12h-6l0-6Z"/></svg></span>
 <button type="button" id="apple-model-trigger" aria-haspopup="menu" aria-expanded="false" aria-controls="apple-model-popover" aria-label="Model seç">
-  <span class="apple-reasoning-title"><span id="apple-reasoning-label">İdeal</span><span class="apple-reasoning-chevron" aria-hidden="true">›</span></span>
+  <span class="apple-reasoning-title"><span id="apple-reasoning-label">Standart</span><span class="apple-reasoning-chevron" aria-hidden="true">›</span></span>
   <span id="apple-reasoning-model">GPT-5.6 Luna</span>
 </button>
-<button type="button" id="apple-reasoning-reset" title="Detay seviyesini sıfırla" aria-label="Detay seviyesini İdeal olarak sıfırla"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 10a8 8 0 1 1 1 8M4 4v6h6"/></svg></button>
+<button type="button" id="apple-reasoning-reset" title="Detay seviyesini sıfırla" aria-label="Detay seviyesini Standart olarak sıfırla"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 10a8 8 0 1 1 1 8M4 4v6h6"/></svg></button>
   </div>
   <div class="apple-reasoning-rail">
-<input id="apple-reasoning-range" type="range" min="0" max="2" step="1" value="0" aria-label="Cevap detay seviyesi" aria-valuetext="İdeal" />
+<input id="apple-reasoning-range" type="range" min="0" max="2" step="1" value="0" aria-label="Cevap detay seviyesi" aria-valuetext="Standart" />
 <div class="apple-reasoning-stops" aria-hidden="true"><i></i><i></i><i></i></div>
   </div>
 </div>
@@ -6455,9 +6457,19 @@ button.gonder-butonu {
             };
             document.addEventListener('input',event=>{if(event.target===getComposerTextarea())quietEmpty();},true);
 
-            let ingestionCard=null,ingestionId=null,ingestionTimer=null;
-            const showIngestion = ingestion=>{
-                if(!ingestion)return;
+            let ingestionCard=null,ingestionId=null,ingestionTimer=null,ingestionStage=null;
+            const finishedIngestions=new Set();
+            const hideIngestion=()=>{clearTimeout(ingestionTimer);ingestionTimer=null;if(ingestionCard)ingestionCard.hidden=true;};
+            const showIngestion = (ingestion,{active=false,chat=false}={})=>{
+                if(chat || !ingestion){hideIngestion();return;}
+                const terminal=ingestion.stage==='ready'||ingestion.stage==='error';
+                const fresh=ingestionId!==ingestion.id;
+                // [D55] Tamamlanmış kayıt bir olay değildir: sıcak açılış/sync/sohbet onu yeniden açamaz.
+                // Bitiş animasyonu yalnız bu tarayıcının gerçekten izlediği aktif iş için bir kez çalışır.
+                if(finishedIngestions.has(ingestion.id))return;
+                if(terminal && fresh){hideIngestion();return;}
+                if(!terminal && !active){hideIngestion();return;}
+                if(terminal && ingestionStage===ingestion.stage)return;
                 // [D41] Aktif ek kimliğini genel yükleme ilerlemesinden türetme:
                 // başarısız yeni yükleme, korunmuş eski PDF'nin chip'ini bozmamalı.
                 clearTimeout(ingestionTimer);
@@ -6466,7 +6478,7 @@ button.gonder-butonu {
                     ingestionCard.innerHTML='<div class="ai-ingestion-pages" aria-hidden="true"></div><div class="ai-ingestion-copy"><strong></strong><small></small><span></span></div>';
                     document.body.append(ingestionCard);
                 }
-                const fresh=ingestionId!==ingestion.id;ingestionId=ingestion.id;
+                ingestionId=ingestion.id;ingestionStage=ingestion.stage;
                 ingestionCard.hidden=false;ingestionCard.dataset.stage=ingestion.stage;
                 ingestionCard.dataset.reducedMotion=String(reducedMotion.matches);
                 const doc=ingestion.document;
@@ -6483,13 +6495,14 @@ button.gonder-butonu {
                     pages.replaceChildren(...(doc.thumbnails || []).map(item=>{const img=document.createElement('img');img.src=item.image;img.alt='';return img;}));
                 } else if(fresh && !doc) {pages.replaceChildren();delete pages.dataset.documentId;}
                 if(fresh)liquidMorph($('#apple-composer-attachment:not([hidden])') || $('.composer-plus') || $('#apple-composer'),ingestionCard,{duration:420});
+                if(terminal){finishedIngestions.add(ingestion.id);if(finishedIngestions.size>32)finishedIngestions.delete(finishedIngestions.values().next().value);}
                 if(ingestion.stage==='ready') {
                     const id=ingestionId;
                     ingestionTimer=setTimeout(()=>{if(id!==ingestionId)return;const badge=$('.apple-topbar-pdf');liquidMorph(ingestionCard,badge,{duration:520,identity:{element:badge,text:$('strong',ingestionCard).textContent}});ingestionCard.hidden=true;},650);
                 } else if(ingestion.stage==='error') ingestionTimer=setTimeout(()=>{ingestionCard.hidden=true;},4500);
             };
             document.addEventListener('change',event=>{
-                if(!window.researchOpenPdfUpload && event.target.matches?.('.apple-upload input[type="file"]') && event.target.files?.[0])showIngestion({id:'local-'+Date.now(),name:event.target.files[0].name,stage:'received'});
+                if(!window.researchOpenPdfUpload && event.target.matches?.('.apple-upload input[type="file"]') && event.target.files?.[0])showIngestion({id:'local-'+Date.now(),name:event.target.files[0].name,stage:'received'},{active:true});
             },true);
             document.addEventListener('dragover',event=>{
                 if(event.target.closest?.('#apple-composer') && event.dataTransfer?.types.includes('Files'))event.preventDefault();
@@ -7323,7 +7336,8 @@ button.gonder-butonu {
             const acceptDocument = raw => {
                 let data;try{data=typeof raw==='string' ? JSON.parse(raw) : raw;}catch(_){return;}
                 if(!data) return;
-                showIngestion(data.ingestion);
+                // [D55] Yükleme bildiriminin tek kaynağı bridge'deki güncel ingestion alanıdır.
+                // document içindeki eski complete kaydı yalnız belge bilgisi olarak kullanılır.
                 if(data.phase==='updating') setDocumentPending(true);
                 if(data.phase==='error') setDocumentPending(false);
                 const doc=data.document;
@@ -7994,12 +8008,14 @@ button.gonder-butonu {
 
             // Görsel kaydırıcı mevcut Gradio değerlerini değiştirir; istek akışı aynen kalır.
             const detailLevels = ['İdeal', 'Detaylı', 'Çok Detaylı'];
+            // Görünen ad Standart; mevcut motor/profil anahtarı ve model davranışı korunur.
+            const detailLabels = ['Standart', 'Detaylı', 'Çok Detaylı'];
             let modelPopover = null;
             let modelTrigger = null;
             const renderReasoningLevel = (index) => {
                 const slider = $('#apple-reasoning-range');
                 const title = $('#apple-reasoning-label');
-                const level = detailLevels[index] || detailLevels[0];
+                const level = detailLabels[index] || detailLabels[0];
                 if (slider) {
                     slider.value = String(index);
                     slider.setAttribute('aria-valuetext', level);
@@ -8020,7 +8036,7 @@ button.gonder-butonu {
                 if (label && label.textContent !== name) label.textContent = name;
                 const summaryModel = $('#apple-summary-model');
                 const summaryDetail = $('#apple-summary-detail');
-                const level = detailLevels[Math.max(0, detailLevels.indexOf(detail))];
+                const level = detailLabels[Math.max(0, detailLevels.indexOf(detail))];
                 if (summaryModel && summaryModel.textContent !== name) summaryModel.textContent = name;
                 if (summaryDetail && summaryDetail.textContent !== level) summaryDetail.textContent = level;
                 $('#apple-settings-trigger')?.setAttribute('aria-label', `${name}, ${level}: model ve detay ayarları`);
@@ -8358,6 +8374,91 @@ button.gonder-butonu {
         )();
 """
 }
+
+def startup_screen(shared, elapsed):
+    """İlk açılış görünümü: gerçek sunucu aşaması, süre ve batch sonuçları."""
+    from html import escape
+    ingestion = shared.get("ingestion") or {}
+    profile = shared.get("startup_profile") or {}
+    model = shared.get("model_loading") or {}
+    stage = ingestion.get("stage", "received")
+    rebuilding = bool(profile.get("reindexed"))
+    name = ingestion.get("name") or shared.get("active_name") or "Ortak PDF"
+    pages = (ingestion.get("document") or {}).get("pages") or ingestion.get("pages")
+    total = max(0, int(ingestion.get("total") or 0))
+    done = min(total, max(0, int(ingestion.get("done") or 0)))
+    measured = stage == "embedding" and total > 0 and bool(ingestion.get("embedding_stage"))
+    phase = ingestion.get("embedding_stage", "")
+    labels = {"received": "Belge kontrol ediliyor", "extracting": "PDF metni okunuyor",
+              "embedding": "Metinler vektörlere dönüştürülüyor", "preview": "PDF önizlemesi hazırlanıyor",
+              "mapping": "Kaynaklar düzenleniyor", "saving": "Belge kaydediliyor",
+              "ready": "PDF hazır", "model_loading": "Arama modeli hazırlanıyor"}
+    if phase == "tokenizing":
+        heading = "Metinler hesaplamaya hazırlanıyor"
+    elif phase == "waiting":
+        heading = "Vektörleme sırası bekleniyor"
+    elif phase == "model_loading":
+        heading = "Vektör modeli hazırlanıyor"
+    else:
+        heading = labels.get(stage, "Belge hazırlanıyor")
+    number = lambda value: f"{value:,}".replace(",", ".")
+    seconds = f"{max(0, elapsed):.1f}".replace(".", ",")
+    subtitle = ("Bu belge ilk kez hazırlanıyor. İşlem bittiğinde sohbet otomatik açılacak."
+                if rebuilding else "Belgeniz ve arama motoru hazırlanıyor. Sohbet otomatik açılacak.")
+    page_label = f"{pages} sayfa" if pages else "PDF belgesi"
+    if measured:
+        progress = (f'<div class="pdf-start-count"><strong>{number(done)}</strong><span>/ {number(total)} parça tamamlandı</span></div>'
+                    f'<progress aria-label="Tamamlanan PDF vektörleri" max="{total}" value="{done}"></progress>')
+        note = "Sayaç, tamamlanan hesaplamalarla güncellenir."
+    else:
+        progress = '<div class="pdf-start-working"><span></span> İşlem devam ediyor</div>'
+        note = "Belge ve model hazır olduğunda buradan devam edeceksiniz."
+    # Aşamalar saatten tahmin edilmez. Hazır indeks okuma yolu vektör hesabı gibi gösterilmez.
+    steps = []
+    if rebuilding:
+        order = {"received": 0, "extracting": 0, "embedding": 1, "preview": 2,
+                 "mapping": 2, "saving": 3, "ready": 4, "model_loading": 4}.get(stage, 0)
+        for index, label in enumerate(("PDF okuma", "Vektörleme", "Kaynaklar", "Kaydetme")):
+            state = "done" if index < order else "current" if index == order else "waiting"
+            marker = "✓" if state == "done" else str(index + 1)
+            steps.append(f'<li class="{state}"><b aria-hidden="true">{marker}</b><span>{label}</span></li>')
+    model_label = "Arama modeli hazır" if model.get("ready") else (model.get("message") or "Arama modeli hazırlanıyor")
+    model_state = "ready" if model.get("ready") else "pending"
+    message = ingestion.get("message") or shared.get("status") or "Belge kontrol ediliyor…"
+    return STARTUP_STYLE + f'''<section class="pdf-start" aria-label="PDF hazırlığı" aria-busy="true">
+<div class="pdf-start-brand"><span>A</span> AKILLI ASİSTAN</div>
+<h1>Belgeniz hazırlanıyor<span>.</span></h1><p class="pdf-start-intro">{escape(subtitle)}</p>
+<div class="pdf-start-panel"><div class="pdf-start-file"><div class="pdf-start-icon" aria-hidden="true">PDF</div>
+<div class="pdf-start-filename"><strong title="{escape(name, quote=True)}">{escape(name)}</strong><span>{escape(page_label)}</span></div>
+<div class="pdf-start-time"><strong>{seconds}<small> sn</small></strong><span>geçen süre</span></div></div>
+<div class="pdf-start-detail" role="status" aria-live="polite"><span class="pdf-start-eyebrow">{ 'İLK HAZIRLIK' if rebuilding else 'AÇILIŞ' }</span>
+<h2>{escape(heading)}</h2>{progress}<p class="pdf-start-message">{escape(message)}</p></div>
+{ '<ol class="pdf-start-steps">' + ''.join(steps) + '</ol>' if steps else '' }
+<div class="pdf-start-model" data-state="{model_state}"><i aria-hidden="true"></i><span>{escape(model_label)}</span></div></div>
+<p class="pdf-start-note">{note}</p></section>'''
+
+
+STARTUP_STYLE = '''<style>
+.pdf-start{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#182634;max-width:700px;margin:auto;padding:6px 0 30px}
+.pdf-start *{box-sizing:border-box}.pdf-start-brand{display:flex;align-items:center;gap:11px;font-size:11px;font-weight:700;letter-spacing:1.7px;color:#6b7988;margin-bottom:34px}
+.pdf-start-brand>span{display:grid;place-items:center;width:31px;height:31px;border-radius:10px;color:white;background:#1c6577;font-size:16px;letter-spacing:0}
+.pdf-start h1{margin:0 0 12px;font-size:clamp(29px,5vw,42px);line-height:1.15;letter-spacing:-1.4px;font-weight:700}.pdf-start h1>span{color:#268296}
+.pdf-start-intro{max-width:540px;font-size:15px;line-height:1.65;color:#6a7888;margin:0 0 30px}
+.pdf-start-panel{overflow:hidden;border:1px solid #e2e8ed;border-radius:26px;background:#fff;box-shadow:0 16px 50px -30px #1c3b5450}
+.pdf-start-file{display:flex;align-items:center;gap:15px;padding:23px 27px;border-bottom:1px solid #edf0f3;background:linear-gradient(120deg,#f7fbfc,#fff)}
+.pdf-start-icon{display:grid;place-items:center;flex:none;width:43px;height:53px;border:1px solid #cddfe4;border-radius:8px 14px 8px 8px;background:#edf5f6;font-size:10px;letter-spacing:1px;font-weight:750;color:#28677a}
+.pdf-start-filename{min-width:0;flex:1}.pdf-start-filename strong{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:15px}.pdf-start-filename>span{display:block;margin-top:5px;font-size:12px;color:#728192}
+.pdf-start-time{text-align:right;flex:none;font-variant-numeric:tabular-nums}.pdf-start-time strong{display:block;font-size:20px;font-weight:600}.pdf-start-time small{font-size:12px;font-weight:400;color:#6a7888}.pdf-start-time>span{font-size:10px;color:#7b8897}
+.pdf-start-detail{padding:27px 27px 21px}.pdf-start-eyebrow{font-size:10px;letter-spacing:1.4px;font-weight:700;color:#2c7b8b}.pdf-start h2{margin:9px 0 21px;font-size:20px;line-height:1.35;letter-spacing:-.35px;font-weight:650}
+.pdf-start-count{display:flex;align-items:baseline;gap:8px;font-variant-numeric:tabular-nums;margin:0 0 12px}.pdf-start-count strong{font-size:29px;letter-spacing:-1px;font-weight:650}.pdf-start-count>span{font-size:12px;color:#748191}
+.pdf-start progress{display:block;appearance:none;border:0;border-radius:6px;width:100%;height:7px;overflow:hidden;background:#eef2f5;accent-color:#258499}.pdf-start progress::-webkit-progress-bar{background:#eef2f5;border-radius:6px}.pdf-start progress::-webkit-progress-value{background:linear-gradient(90deg,#38879e,#54a7a1);border-radius:6px}.pdf-start progress::-moz-progress-bar{background:#38879e;border-radius:6px}
+.pdf-start-message{font-size:12px;line-height:1.65;color:#758292;margin:14px 0 0;overflow-wrap:anywhere}.pdf-start-working{display:flex;gap:9px;align-items:center;font-size:13px;color:#617382}.pdf-start-working>span{width:7px;height:7px;border-radius:50%;background:#4190a0}
+.pdf-start-steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));list-style:none;padding:0 27px 23px;margin:0;gap:10px}.pdf-start-steps li{display:flex;align-items:center;gap:7px;color:#94a0ad;font-size:11px}.pdf-start-steps b{display:grid;place-items:center;width:21px;height:21px;border-radius:50%;background:#f1f4f6;font-size:10px;font-weight:500;flex:none}.pdf-start-steps .done{color:#398074}.pdf-start-steps .done b{background:#e8f4ef}.pdf-start-steps .current{color:#216c80;font-weight:650}.pdf-start-steps .current b{background:#e5f2f6;box-shadow:0 0 0 3px #f1f8fa}
+.pdf-start-model{border-top:1px solid #edf0f3;display:flex;align-items:center;gap:8px;padding:15px 27px;background:#fcfdfd;font-size:11px;color:#6c7d88;line-height:1.5}.pdf-start-model i{width:6px;height:6px;flex:none;border-radius:50%;background:#a1adba}.pdf-start-model[data-state=ready] i{background:#489382}
+.pdf-start-note{font-size:11px;color:#83909d;line-height:1.6;text-align:center;margin:19px 12px 0}
+@media(max-width:500px){.pdf-start-brand{margin-bottom:26px}.pdf-start-intro{font-size:14px;margin-bottom:24px}.pdf-start-panel{border-radius:21px}.pdf-start-file{padding:19px;gap:11px}.pdf-start-detail{padding:23px 19px 19px}.pdf-start h2{font-size:18px}.pdf-start-steps{padding:0 19px 21px;gap:14px 8px;grid-template-columns:repeat(2,minmax(0,1fr))}.pdf-start-model{padding:14px 19px}.pdf-start-time strong{font-size:17px}}
+</style>'''
+
 
 def component_directory():
     # Streamlit component dosya yolu ister; kullanıcı ayrıca frontend klasörü taşımaz.
