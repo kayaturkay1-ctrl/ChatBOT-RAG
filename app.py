@@ -20,7 +20,7 @@ from frontend import component_directory
 ROOT = Path(__file__).resolve().parent
 # Üç dosya birlikte güncellenmelidir: yeni runtime fark protokolü eski JS ile karıştırılmamalı.
 # Şema anahtarı, hot-reload sırasında eski Session/component nesnesinin tekrar kullanılmasını önler.
-SESSION_SCHEMA_VERSION = "2026-09-20-default-ready-before-studio-v12"
+SESSION_SCHEMA_VERSION = "2026-09-21-e5-startup-overlap-v13"
 
 
 @st.cache_resource
@@ -80,6 +80,8 @@ def pdf_upload_dialog():
                                 max_upload_size=20, key=f"native-pdf-{epoch}",
                                 disabled=bool(shared["busy"] or session.busy or not shared["storage_ready"]))
     profile = (shared.get("ingestion") or {}).get("profile")
+    with st.expander("Açılış süreleri"):
+        st.json({"startup": shared["startup_profile"], "model": shared["model_loading"]})
     if profile:
         with st.expander("Son PDF işleminin süreleri"):
             st.json(profile)
@@ -116,6 +118,9 @@ def studio():
             status = st.status("Ortak PDF hazırlanıyor", expanded=True, state="running")
             ingestion = shared.get("ingestion") or {}
             status.write(ingestion.get("message") or shared["status"])
+            loading = shared["model_loading"]
+            if not loading["ready"]:
+                status.caption(f"{loading.get('message', 'E5 hazırlanıyor')} · {loading.get('seconds', 0):.1f} sn")
             if ingestion.get("pages"):
                 status.caption(f"{ingestion['pages']} sayfa")
             if ingestion.get("embedding_stage") and ingestion.get("total", 0) > 0:
