@@ -1,4 +1,4 @@
-,"""Mevcut HTML/CSS/JS tasarımı tek Python dosyasında saklanır."""
+"""Mevcut HTML/CSS/JS tasarımı tek Python dosyasında saklanır."""
 import hashlib,os,tempfile
 from pathlib import Path
 # JavaScript açıklamaları ilgili kodun yanındadır: D26–D34, D37, D39–D41, D44–D54.
