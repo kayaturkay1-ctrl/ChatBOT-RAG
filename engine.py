@@ -4082,7 +4082,7 @@ class SharedKnowledgeBase:
         self.bootstrap_complete = False
         self.bootstrap_error = ""
         self.bootstrap_started = time.perf_counter()
-        self.bootstrap_profile = {}
+        self.bootstrap_profile = {"cache_checks": []}
         self.storage_warning = ""
         self.status = "Ortak indeks yükleniyor…"
         self.ingestion = None
@@ -4114,6 +4114,32 @@ class SharedKnowledgeBase:
 
     def _touch(self):
         self.revision += 1
+
+    def _startup_record(self, **values):
+        # Açılış ölçümü reset/yeni PDF işlemiyle sonradan değiştirilmez.
+        with self.lock:
+            if not self.bootstrap_complete:
+                self.bootstrap_profile.update(values)
+
+    def _read_startup_cache(self, source, path=None, pdf_bytes=None):
+        started = time.perf_counter()
+        saved = None
+        reason = "missing"
+        try:
+            if self.store:
+                saved = self.store.read_archive(path) if path is not None else self.store.read(source)
+            if saved:
+                reason = "format_mismatch" if saved.get("needs_reindex") else (
+                    "pdf_mismatch" if pdf_bytes is not None and saved["pdf"] != pdf_bytes else "usable")
+        except (ValueError, OSError, KeyError, TypeError, zipfile.BadZipFile):
+            saved = None
+            reason = "corrupt"
+        with self.lock:
+            if not self.bootstrap_complete:
+                self.bootstrap_profile["cache_checks"] = [*self.bootstrap_profile["cache_checks"], {
+                    "source": source, "result": reason, "seconds": time.perf_counter() - started,
+                }]
+        return saved
 
     def _new_namespace(self, encoder=None):
         folder = self.folder / uuid.uuid4().hex
@@ -4650,47 +4676,46 @@ class SharedKnowledgeBase:
     def _load_default(self, save_global=False):
         if not self.default_pdf or not self.default_pdf.is_file():
             raise ValueError("Varsayılan PDF eklenmedi.")
-        saved = None
-        if self.store:
-            try:
-                saved = self.store.read("default")
-            except (ValueError, OSError, KeyError):
-                saved = None
         current = self.default_pdf.read_bytes()
         # GitHub'a default.pdf yanında eklenen hazır indeks, temiz Cloud açılışında da kullanılır.
         # Aynı model formatı ve PDF baytları doğrulanmadan kesinlikle etkinleştirilmez.
         bundle = self.default_pdf.with_name("default.index.zip")
-        if (not saved or saved.get("needs_reindex") or saved["pdf"] != current) and bundle.is_file() and self.store:
+        # Bozuk yerel default kaydı sağlam dağıtım arşivini engellemesin.
+        # İlk geçerli kayıt açılır; kullanılmayacak ikinci arşiv diskten okunmaz.
+        for source, path in (("default", None), ("default_bundle", bundle)):
+            saved = self._read_startup_cache(source, path=path, pdf_bytes=current)
+            if not saved or saved.get("needs_reindex") or saved["pdf"] != current:
+                continue
             try:
-                bundled = self.store.read_archive(bundle)
-                if bundled and not bundled["needs_reindex"] and bundled["pdf"] == current:
-                    self._restore_saved(bundled, save_global=save_global, source_scope="default")
-                    return
+                self._restore_saved(saved, save_global=save_global, source_scope="default")
+                self._startup_record(document_source=source, reindexed=False, reindex_reason="")
+                return
             except (ValueError, OSError, KeyError, zipfile.BadZipFile):
                 self.storage_warning = "Hazır varsayılan indeks uyuşmadı; PDF yeniden hazırlanıyor."
-        if saved and saved["pdf"] == current:
-            self._restore_saved(saved, save_global=save_global, source_scope="default")
-        else:
-            self._ingest(str(self.default_pdf), kind="default", save_global=save_global)
+                self._startup_record(cache_restore_failed=source)
+        self._startup_record(document_source="default_pdf", reindexed=True,
+                             reindex_reason="no_usable_default_index")
+        self._ingest(str(self.default_pdf), kind="default", save_global=save_global)
 
     def _bootstrap_job(self):
         try:
             with self.operation_lock:
-                saved = None
-                if self.store:
-                    try:
-                        saved = self.store.read("global")
-                    except Exception:
-                        self.storage_warning = "Ortak kayıtlı indeks açılamadı; varsayılan PDF kullanılacak."
+                saved = self._read_startup_cache("global")
+                if self.bootstrap_profile["cache_checks"][-1]["result"] == "corrupt":
+                    self.storage_warning = "Ortak kayıtlı indeks açılamadı; varsayılan PDF kullanılacak."
                 if saved:
                     try:
+                        self._startup_record(document_source="global", reindexed=bool(saved.get("needs_reindex")),
+                                             reindex_reason="format_mismatch" if saved.get("needs_reindex") else "")
                         self._restore_saved(saved, save_global=False)
                         return
                     except Exception:
                         self.storage_warning = "Kayıtlı indeks uyumsuz; varsayılan PDF kullanılacak."
+                        self._startup_record(cache_restore_failed="global")
                 if self.default_pdf and self.default_pdf.is_file():
                     self._load_default(save_global=False)
                 else:
+                    self._startup_record(document_source="none", reindexed=False, reindex_reason="")
                     with self.lock:
                         self.storage_ready = True
                         self.status = "Hazır. Varsayılan PDF eklenmedi."
@@ -4707,6 +4732,9 @@ class SharedKnowledgeBase:
 
         finally:
             self.bootstrap_profile["document_seconds"] = time.perf_counter() - self.bootstrap_started
+            profile = (self.ingestion or {}).get("profile") or {}
+            self._startup_record(document_vectors_encoded=(profile.get("embedding") or {}).get("encoded", 0),
+                                 document_embedding_seconds=profile.get("embedding_seconds", 0.0))
             model_wait_started = time.perf_counter()
             if not self.bootstrap_error and self.active_name and isinstance(_E5_MODEL, LazyE5):
                 try:
@@ -4732,6 +4760,7 @@ class SharedKnowledgeBase:
                 # durumu hiçbir zaman boş PDF durumu olarak sunulmaz.
                 self.bootstrap_complete = True
                 self._touch()
+            print("[STARTUP PERF] " + json.dumps(self.bootstrap_profile, ensure_ascii=False))
 
     def close(self):
         with self.lock:
