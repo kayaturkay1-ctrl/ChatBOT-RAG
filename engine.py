@@ -1671,6 +1671,9 @@ table_row alanına o satırın bütün hücrelerinin görünür metinlerini sır
 Tablo başlığını kaynaklandırma. Aynı fiyat farklı satırlarda geçiyorsa table_row
 zorunludur. Alıntı satırın bütün iddialarını karşılamıyorsa gereken diğer pasajı da
 ekle. Desteklenen açıklama maddelerini ve tablo satırlarını kayıtsız bırakma.
+Kısa alan/değer maddeleri de ayrı iddialardır: ad, öğrenci numarası, INE,
+akademik yıl ve başlangıç tarihi gibi alanların HER BİRİ için kayıt oluştur.
+Bir listenin yalnız son maddesine kayıt eklemek önceki maddeleri kaynaklandırmaz.
 Kaynak yoksa citations boş liste olsun. JSON'u eksiksiz kapat; ardından başka metin yazma.
 Aynı answer için ayrı kanıtlar varsa her kayda supports alanını ekle; supports,
 answer içindeki o alıntının desteklediği ifadenin birebir alt dizgesi olmalıdır.
@@ -1843,7 +1846,7 @@ def citation_candidates(sources, prepared=None):
             if not isinstance(segment, dict):
                 continue
             raw = str(segment.get("text", ""))
-            units = citation_cached(prepared, ("units", raw), lambda: citation_units(raw))
+            units = citation_cached(prepared, ("source_units", raw), lambda: citation_source_units(raw))
             for text in units:
                 key = (source["parent_id"], segment.get("page"), text)
                 if key not in seen:
@@ -2231,6 +2234,12 @@ def citation_quantity_values(text):
 
 def citation_value_conflict(answer, quote):
     # Anlam eşlemesini model bildirir; rakam, tarih, para birimi ve açık alan çelişkileri burada elenir.
+    # [D56] Doğrulanmış alan/değer çiftinde akademik yılın / veya – yazımı
+    # iki bağımsız sayı/negatif tutar gibi yorumlanmamalı.
+    if ":" in answer:
+        field = citation_field_evidence(answer, quote)
+        if field is not None and field["method"] == "field-academic-year":
+            return False
     if {d['value'] for d in citation_date_values(answer)} - {d['value'] for d in citation_date_values(quote)}:
         return True
     claims, evidence = citation_quantity_facts(answer), citation_quantity_facts(quote)
@@ -2476,19 +2485,19 @@ def citation_fields(text):
     patterns = {
         "birth_date": r"dogum tarihi|date of birth|birth date|date de naissance|born on",
         "birth_place": r"dogum yeri|lieu de naissance|place of birth|birthplace|born in",
-        "name": r"adi soyadi|ad soyad|isim soyisim|nom prenom|full name",
+        "name": r"adi soyadi|ad soyad|isim soyisim|nom (?:et )?prenom|prenom (?:et )?nom|full name|first name|given names?|last name|family name|surname|soyadi|soyad|on ad|ilk adi|adi|ad|isim|nom|prenom",
         "email": r"e posta|email|e mail|courriel",
-        "student_id": r"ogrenci numarasi|student number|student id|numero (?:d )?etudiant|numero pegas[eé]",
+        "student_id": r"ogrenci numarasi|ogrenci no|student number|student id|student no|(?:numero|n|no) (?:d )?etudiant|numero pegas[eé]|identifiant (?:insa|etudiant)",
         "ine_id": r"ine(?: numarasi)?|ulusal ogrenci kimligi|identifiant national etudiant|national student identifier",
         "campus_france_id": r"campus france (?:dosya(?: numarasi)?|file(?: number)?|numero(?: de dossier)?)|numero (?:de dossier )?campus france",
         "visa_type": r"vize turu|visa type|type de visa",
-        "visa_validity": r"vize gecerlilik(?: tarih(?:ler)?i)?|visa validity|validite (?:du |de )?visa",
+        "visa_validity": r"vize gecerlilik(?: tarih(?:ler)?i)?|vize gecerliligi|visa validity|validite (?:du |de )?visa",
         "visa_notice": r"vize uzerindeki (?:onemli )?ibare|vizedeki (?:onemli )?ibare|visa (?:endorsement|annotation)|mention(?:s)? (?:du |de )?visa",
         "passport": r"pasaport numarasi|passport number|numero de passeport",
-        "start_date": r"egitime baslama tarihi|egitim baslangic|study start|start date|date de debut|debut des etudes",
-        "academic_year": r"akademik yil|academic year|annee universitaire",
-        "status": r"ogrenci statusu|kayit statusu|student status|registration status|statut (?:d )?etudiant",
-        "program": r"kayitli bolum|programi|program|programme|department",
+        "start_date": r"egitime baslama tarihi|egitim baslangici?|study start|start date|date de debut|debut (?:des etudes|des cours|de formation)|rentree universitaire",
+        "academic_year": r"akademik yil|academic year|annee (?:universitaire|academique|scolaire)",
+        "status": r"ogrenci statusu|kayit statusu|student status|registration status|statut (?:d )?etudiant|statut",
+        "program": r"kayitli bolum|kayitli program|programi|program|programme|department|formation",
         "institution": r"egitim kurumu|institution|universite",
         "duration": r"degisim suresi|duration|duree",
     }
@@ -2496,6 +2505,127 @@ def citation_fields(text):
     if re.search(r"dogum tarihi ve yeri|date et lieu de naissance", normalized):
         result.update(("birth_date", "birth_place"))
     return result
+
+
+def citation_field_rows(text):
+    # [D56] PDF'de etiket ve değer ayrı satırlarda olabilir. Yalnız bitişik
+    # etiket/değer çiftini birleştir; komşu alanın değerini ödünç alma.
+    lines = str(text or "").splitlines(keepends=True)
+    rows, cursor, index = [], 0, 0
+    while index < len(lines):
+        raw = lines[index]
+        clean = raw.strip()
+        label, separator, value = clean.partition(":")
+        fields = citation_fields(label)
+        label_only = bool(fields and not value.strip() and len(label.split()) <= 9
+                          and not re.search(r"\d|[.!?]", label))
+        if fields and (separator or label_only):
+            end = cursor + len(raw.rstrip())
+            consumed = 1
+            if not value.strip() and index + 1 < len(lines):
+                following = lines[index + 1].strip()
+                next_label, next_colon, _ = following.partition(":")
+                next_fields = citation_fields(next_label)
+                if following and not (next_fields and (next_colon or len(following.split()) <= 9)):
+                    value = following
+                    end = cursor + len(raw) + len(lines[index + 1].rstrip())
+                    consumed = 2
+            if value.strip():
+                rows.append({"fields": fields, "label": label.strip(), "value": value.strip(),
+                             "text": str(text)[cursor:end].strip(), "start": cursor, "end": end})
+            cursor += sum(len(line) for line in lines[index:index + consumed])
+            index += consumed
+        else:
+            cursor += len(raw)
+            index += 1
+    return rows
+
+
+def citation_name_role(label):
+    label = citation_normalize(label)
+    if re.fullmatch(r"nom|soyadi|soyad|surname|last name|family name", label):
+        return "family"
+    if re.fullmatch(r"prenom|prenoms|first name|given names?|on ad|ilk adi", label):
+        return "given"
+    return "full"
+
+
+def citation_source_units(text):
+    units = citation_units(text)
+    rows = citation_field_rows(text)
+    units.extend(row["text"] for row in rows)
+    # Ayrı Nom / Prénom alanlarından tam ad: sırayı etiket belirler, token tahmini yapılmaz.
+    for first, second in zip(rows, rows[1:]):
+        roles = {citation_name_role(row["label"]) for row in (first, second)}
+        if first["fields"] == second["fields"] == {"name"} and roles == {"given", "family"} and not str(text)[first["end"]:second["start"]].strip():
+            units.append(str(text)[first["start"]:second["end"]].strip())
+    return list(dict.fromkeys(units))
+
+
+def citation_field_evidence(answer, text, rows=None):
+    if ":" not in answer:
+        return None
+    label, value = answer.split(":", 1)
+    fields = citation_fields(label)
+    value = value.strip().rstrip(".!?")
+    if not fields or not value:
+        return None
+    rows = citation_field_rows(text) if rows is None else rows
+    found = []
+    for row in rows:
+        if not fields.issubset(row["fields"]):
+            continue
+        source_value = row["value"]
+        negative = r"\b(?:not|never|no|degil|yok|yoktur|olmaz|cannot|without|sans|pas|interdit)\b"
+        if bool(re.search(negative, citation_normalize(value))) != bool(re.search(negative, citation_normalize(source_value))):
+            continue
+        if fields == {"name"}:
+            role = citation_name_role(label)
+            if role != "full" and role != citation_name_role(row["label"]):
+                continue
+            if citation_normalize(value) == citation_normalize(source_value):
+                found.append({"quote": source_value, "context": row["text"], "method": "field-name"})
+            continue
+        dates, source_dates = citation_date_values(value), citation_date_values(source_value)
+        if dates:
+            # "14 Eylül" iddiası "14 Eylül'den önce/sonra" alanıyla doğrulanmaz.
+            direction = r"\b(?:before|after|once|sonra|avant|apres)\b"
+            if bool(re.search(direction, citation_normalize(value))) != bool(re.search(direction, citation_normalize(source_value))):
+                continue
+            remainder = value
+            for date in dates:
+                remainder = remainder.replace(date["raw"], " ")
+            connector = citation_normalize(remainder)
+            single = len(dates) == len(source_dates) == 1 and not connector
+            interval = (fields == {"visa_validity"} and len(dates) == len(source_dates) == 2
+                        and connector in ("", "ile", "ila", "to", "until", "au", "arasinda", "arasi")
+                        and dates[0]["value"] <= dates[1]["value"])
+            if (single or interval) and [d["value"] for d in dates] == [d["value"] for d in source_dates]:
+                found.append({"quote": source_value[source_dates[0]["start"]:source_dates[-1]["end"]],
+                              "context": row["text"], "method": "field-date-range" if interval else "field-date"})
+            continue
+        if fields == {"academic_year"}:
+            pattern = r"\s*(\d{4})\s*[-–—/]\s*(\d{4})\s*"
+            left, right = re.fullmatch(pattern, value), re.fullmatch(pattern, source_value)
+            if left and right and left.groups() == right.groups():
+                found.append({"quote": source_value, "context": row["text"], "method": "field-academic-year"})
+            continue
+        # Bir kimliği veya statüyü daha uzun/koşullu bir değerin içinden seçme.
+        equal_value = citation_surface_index(value)[0] == citation_surface_index(source_value.rstrip(".!?"))[0]
+        quote = citation_literal_span(source_value, value) if equal_value else None
+        if quote is None and fields == {"visa_type"}:
+            quote = citation_field_value_span(source_value, value)
+        if quote:
+            found.append({"quote": quote, "context": row["text"], "method": "field-value"})
+    if fields == {"name"} and citation_name_role(label) == "full":
+        for first, second in zip(rows, rows[1:]):
+            if first["fields"] != {"name"} or second["fields"] != {"name"} or str(text)[first["end"]:second["start"]].strip():
+                continue
+            pair = {citation_name_role(row["label"]): row["value"] for row in (first, second)}
+            if set(pair) == {"given", "family"} and citation_normalize(value) == citation_normalize(pair["given"] + " " + pair["family"]):
+                quote = str(text)[first["start"]:second["end"]].strip()
+                found.append({"quote": quote, "context": quote, "method": "field-full-name"})
+    return found[0] if len(found) == 1 else None
 
 
 def citation_units(text):
@@ -2611,6 +2741,12 @@ def citation_field_value_span(text, value):
 
 def citation_evidence(answer, candidate, prepared=None):
     text = candidate["text"]
+    # Kısa alanların eşlemesi uzun cümle veya dört kelime koşuluna takılmaz.
+    # Değer doğru olsa bile yanlış alan etiketinden kanıt üretilmez.
+    if ":" in answer and citation_fields(answer.split(":", 1)[0]):
+        rows = citation_cached(prepared, ("field_rows", text), lambda: citation_field_rows(text))
+        if rows:
+            return citation_field_evidence(answer, text, rows)
     left = citation_cached(prepared, ("profile", answer), lambda: citation_text_profile(answer))
     right = citation_cached(prepared, ("profile", text), lambda: citation_text_profile(text))
     a, b = left["normalized"], right["normalized"]
@@ -2699,6 +2835,8 @@ def runtime_semantik_citationlar(cevap_metni, kaynaklar, esik=0.74, document_id=
         if signature() != document["signature"]:
             return []
         if answers and candidates:
+            location_cache = {}
+            fallback_rejected = {"no_evidence": 0, "ambiguous_location": 0, "location_unresolved": 0}
             with fitz.open(document["path"]) as pdf:
                 for answer in answers:
                     citation_check_cancel(prepared)
@@ -2708,20 +2846,35 @@ def runtime_semantik_citationlar(cevap_metni, kaynaklar, esik=0.74, document_id=
                         if evidence:
                             valid.append((candidate, evidence))
                     if not valid:
+                        fallback_rejected["no_evidence"] += 1
                         continue
-                    best, evidence = valid[0]
-                    alternatives = [(c, e) for c, e in valid[1:] if (c["page"], c["text"]) != (best["page"], best["text"])]
-                    if alternatives:
+                    # [D56] Örtüşen parent'lar aynı PDF satırını tekrar getirebilir.
+                    # Metin/parent farkı yerine doğrulanmış sayfa koordinatını tekilleştir.
+                    locations = {}
+                    for candidate, proof in valid:
+                        citation_check_cancel(prepared)
+                        number = candidate["page"]
+                        if type(number) is not int or not 1 <= number <= pdf.page_count:
+                            continue
+                        context = proof.get("context") or candidate["text"]
+                        key = (number, proof["quote"], context)
+                        if key not in location_cache:
+                            if number not in page_indexes:
+                                page_indexes[number] = citation_pdf_index(pdf[number - 1])
+                            location_cache[key] = citation_pdf_matches(pdf[number - 1], proof["quote"], context, page_indexes[number])
+                        matches = location_cache[key]
+                        if len(matches) == 1:
+                            location = (number, tuple(tuple(rect) for rect in matches[0]["rects"]))
+                            previous = locations.get(location)
+                            if previous is None or len(context) < len(previous[2]):
+                                locations[location] = (candidate, proof, context)
+                    if len(locations) != 1:
+                        fallback_rejected["ambiguous_location" if locations else "location_unresolved"] += 1
                         continue
-                    number = best["page"]
-                    if not isinstance(number, int) or not 1 <= number <= pdf.page_count:
-                        continue
-                    if number not in page_indexes:
-                        page_indexes[number] = citation_pdf_index(pdf[number - 1])
-                    matches = citation_pdf_matches(pdf[number - 1], evidence["quote"], best["text"], page_indexes[number])
-                    if len(matches) != 1:
-                        continue
-                    results.append({"answer": answer, "parent_id": best["parent_id"], "quote": evidence["quote"], "context": best["text"], "page": number, "verified": True, "engine": "citation-v1", "method": evidence["method"]})
+                    best, evidence, context = next(iter(locations.values()))
+                    results.append({"answer": answer, "parent_id": best["parent_id"], "quote": evidence["quote"], "context": context, "page": best["page"], "verified": True, "engine": "citation-v1", "method": evidence["method"]})
+            if diagnostics is not None:
+                diagnostics["fallback_rejected"] = fallback_rejected
         citation_check_cancel(prepared)
         if signature() != document["signature"]:
             return []
@@ -3299,6 +3452,8 @@ arama_motoru=None
 
 
 CORE_FUNCTION_NAMES=('pdf_okuyucu', 'DATA_SET_UPDATE', 'ui_image_validate', 'ui_image_paths', 'ui_image_manifest', 'ui_image_content', 'ui_image_messages', 'ui_image_log', 'runtime_istek_kayitlari', 'runtime_istek_iptal', 'runtime_api_ayarlari', 'runtime_model_akisi', 'runtime_hata_bilgisi', 'kaynak_notunu_duzelt', 'metin_ayikla', 'token_karti_olustur', 'token_karti_detayli_olustur', 'ana_fikir_cikar', 'hafiza_ozetlerini_hazirla', 'rag_asistanina_sor', 'pdf_guncelle', 'runtime_baslat', 'runtime_guncelle', 'runtime_ilk_token', 'runtime_json', 'runtime_alan', 'runtime_kaynaklar', 'citation_embedding_metin', 'citation_gorunur_metin', 'citation_cumle_parcalari', 'citation_generation_instructions', 'citation_strip_internal_notes', 'citation_strip_metadata', 'citation_protocol_mask', 'citation_prepare_context', 'citation_check_cancel', 'citation_cached', 'citation_text_profile', 'citation_cached_evidence', 'citation_cached_source_index', 'citation_candidates', 'citation_preview_records', 'citation_prepare_start', 'citation_prepare_feed', 'citation_prepare_stop', 'citation_metadata_records', 'citation_table_cells', 'citation_fold', 'citation_number', 'citation_quantity_facts', 'citation_surface_index', 'citation_surface_occurrences', 'citation_condition_facts', 'citation_supported_part', 'citation_quantity_identity', 'citation_entity_anchors', 'citation_quantity_values', 'citation_value_conflict', 'citation_source_index', 'citation_resolve_quote', 'citation_authored_records', 'citation_normalize', 'citation_date_values', 'citation_fields', 'citation_units', 'citation_text_index', 'citation_occurrences', 'citation_literal_span', 'citation_field_value_span', 'citation_evidence', 'runtime_semantik_citationlar', 'runtime_kaynaklar_hazir', 'runtime_bitir', 'arayuz_ornek_sorular', 'ui_pdf_registry', 'ui_pdf_outline', 'ui_pdf_parent_sections', 'ui_pdf_register', 'ui_pdf_descriptor', 'ui_pdf_active', 'citation_pdf_index', 'citation_pdf_matches', 'ui_pdf_rectangles', 'ui_pdf_page_request', 'arayuz_belge_bilgisi', 'arayuz_belge_json', 'arayuz_bos_ekran')
+
+CORE_FUNCTION_NAMES += ('citation_field_rows', 'citation_name_role', 'citation_source_units', 'citation_field_evidence')
 
 """Streamlit çalışma katmanı: ortak PDF/FAISS, kullanıcı başına ayrı sohbet.
 
