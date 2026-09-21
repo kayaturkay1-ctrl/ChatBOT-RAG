@@ -5602,11 +5602,35 @@ button.gonder-butonu {
 
     /* Kaynaklar ve belge görünümü */
 
-    /* Alanı koruyarak gizle: kaynak görünürken cümle/satır yer değiştirmez.
-       opacity kullanımı düğmenin Tab ile erişilebilir kalmasını sağlar. */
+    /* Metin alanını koruyarak gizle: kaynak görünürken cümle/satır yer değiştirmez.
+       opacity kullanımı düğmenin Tab ile erişilebilir kalmasını sağlar.
+       Düğme artık mutlak konumludur; gizliyken satırda boşluk bırakmaz. */
+    #apple-chat .ai-citation-anchor {
+        display: inline;
+        position: relative;
+        margin: 0;
+        padding: 0;
+        border: 0;
+    }
+
     #apple-chat button.ai-inline-citation {
+        position: absolute;
+        inset-inline-end: calc(var(--citation-slot,0) * 28px);
+        top: 50%;
+        translate: 0 -50%;
+        width: 26px;
+        height: 24px;
+        margin: 0;
+        padding: 0;
+        z-index: 2;
+        background: var(--material-canvas,#fafbfc);
         opacity: 0;
         pointer-events: none;
+    }
+
+    /* Opak taban, simgenin altında kalan harflerin içinden görünmesini önler. */
+    #apple-chat button.ai-inline-citation:is(:hover,:focus-visible) {
+        background: linear-gradient(rgba(22,133,247,.09),rgba(22,133,247,.09)),var(--material-canvas,#fafbfc);
     }
 
     #apple-chat button.ai-inline-citation.ai-citation-hover,
@@ -6855,6 +6879,7 @@ button.gonder-butonu {
                         bind(link,block,sentence.start,sentence.end,source);
                     }
                     const matches=(anchored.get(block) || []).sort((a,b)=>a.sentence.start-b.sentence.start || a.sentence.end-b.sentence.end);
+                    const citationSlots=new Map();
                     for(const {sentence,source,quote,location} of matches.reverse()) {
                         const end=sentence.end-(sentence.text.match(/\\s*$/u)?.[0].length || 0);
                         const range=citationRange(block,sentence.start,end);
@@ -6870,8 +6895,12 @@ button.gonder-butonu {
                             const tail=document.createRange();tail.selectNodeContents(code);tail.setStart(range.startContainer,range.startOffset);
                             if(!tail.toString()){range.setStartAfter(code);range.collapse(true);}
                         }
-                        range.insertNode(button);
-                        record.cleanup.push(()=>button.remove());bind(button,block,sentence.start,end,source,quote,location);
+                        // Sıfır genişlikli konum işareti metni itmez; aynı uçtaki kaynaklar üst üste binmez.
+                        const anchor=document.createElement('span');anchor.className='ai-citation-anchor';
+                        const slot=citationSlots.get(end) || 0;citationSlots.set(end,slot+1);
+                        button.style.setProperty('--citation-slot',String(slot));
+                        anchor.append(button);range.insertNode(anchor);
+                        record.cleanup.push(()=>anchor.remove());bind(button,block,sentence.start,end,source,quote,location);
                     }
                 }
                 installCitationHover(record);
