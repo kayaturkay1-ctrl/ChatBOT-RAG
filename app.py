@@ -16,12 +16,12 @@ try:
 except (FileNotFoundError, st.errors.StreamlitSecretNotFoundError):
     pass
 
-from frontend import component_directory
+from frontend import component_directory, startup_screen
 
 ROOT = Path(__file__).resolve().parent
 # Üç dosya birlikte güncellenmelidir: yeni runtime fark protokolü eski JS ile karıştırılmamalı.
 # Şema anahtarı, hot-reload sırasında eski Session/component nesnesinin tekrar kullanılmasını önler.
-SESSION_SCHEMA_VERSION = "2026-09-21-cloud-startup-v14"
+SESSION_SCHEMA_VERSION = "2026-09-21-document-lifecycle-v15"
 
 
 @st.cache_resource
@@ -137,19 +137,8 @@ def studio():
     # hazır default PDF varken boş belge ekranı önce çizilip sonra değiştirilmez.
     if not shared["bootstrap_complete"]:
         with st.container(key="pdf-startup"):
-            status = st.status("Ortak PDF hazırlanıyor", expanded=True, state="running")
-            ingestion = shared.get("ingestion") or {}
-            status.write(ingestion.get("message") or shared["status"])
-            loading = shared["model_loading"]
-            if not loading["ready"]:
-                status.caption(f"{loading.get('message', 'E5 hazırlanıyor')} · {loading.get('seconds', 0):.1f} sn")
-            if ingestion.get("pages"):
-                status.caption(f"{ingestion['pages']} sayfa")
-            if ingestion.get("embedding_stage") and ingestion.get("total", 0) > 0:
-                status.progress(min(1.0, ingestion.get("done", 0) / ingestion["total"]))
-            if shared["startup_profile"].get("reindexed"):
-                status.caption("Kullanılabilir hazır indeks bulunamadı; PDF indeksi yeniden oluşturuluyor.")
-            status.caption("Belge hazır olduğunda sohbet otomatik açılacak.")
+            # Yalnız gerçek aşama/sayaçları göster; süreyi ilerleme yüzdesine dönüştürme.
+            st.html(startup_screen(shared, time.perf_counter() - session.knowledge.bootstrap_started))
         return
     if shared["bootstrap_error"] and not st.session_state.get("_startup_recovery"):
         with st.container(key="pdf-startup"):
@@ -160,7 +149,8 @@ def studio():
                 st.rerun()
         return
     command = component_definition(SESSION_SCHEMA_VERSION)(
-        snapshot=session.snapshot(incremental=True),
+        # Aynı fragment'te ortak durum kilidini/model profilini ikinci kez okuma.
+        snapshot=session.snapshot(incremental=True, shared=shared),
         key="research-studio",
         default=None,
         on_change=receive_command,
@@ -186,7 +176,7 @@ def main():
         [data-testid="stHeader"],[data-testid="stToolbar"],#MainMenu,footer{display:none}
         .stMainBlockContainer,.block-container{max-width:none;padding:0!important}
         [data-testid="stVerticalBlock"]{gap:0}
-        .st-key-pdf-startup{max-width:640px;margin:18vh auto 0;padding:24px}
+        .st-key-pdf-startup{max-width:780px;margin:clamp(32px,9vh,100px) auto 0;padding:24px}
         iframe[title*="research_studio"]{display:block;width:100%;border:0}
         /* DÜZELTME [D34]: Streamlit rerun sırasında eski elementin opacity'sini düşürür.
            Bu element bütün sohbet iframe'ini içerdiği için tüm ekran soluyordu.
