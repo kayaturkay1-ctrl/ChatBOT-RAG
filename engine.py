@@ -1707,15 +1707,29 @@ def citation_strip_internal_notes(text, streaming=False):
              'no web citations available','no web citations','web citations not applicable',
              'web citations are not applicable','no citations needed','no citations required')
     def clean(part, tail):
-        # Geçerli cite + ayraç + referans + kapanış dizisi aynen kalır; yalnızca bozuk cite? notu kaldırılır.
+        # Ham cite + ayraç + turn referansı UI bağlantısı değildir; yalnız görünür metinden kaldırılır.
+        # PDF/JSON ve web annotation kayıtları ham yanıttan ayrı işlendiği için korunur; URL türetilmez.
+        opening = r'[\ue200\ufffd\u25a1]'
+        separator = r'[\ue202\ufffd\u25a1\u2026]'
+        reference = r'turn\d+[a-z]+\d+'
+        # Parçalanmış çoklu atıf önce bekletilir: bozulmuş □ hem ayraç hem kapanış olabilir.
+        # Böylece ikinci referans tamamlanmadan ilkini kapalı sanıp turn... kuyruğunu göstermeyiz.
+        prefix = r'(?:' + opening + r'[ \t]*(?:c(?:i(?:t(?:e)?)?)?)?|(?<!\w)cite(?=[ \t]*' + separator + r'))'
+        partial_reference = r'(?:t(?:u(?:r(?:n\d*(?:[a-z]+\d*)?)?)?)?)?'
+        pending = prefix + r'(?:[ \t]*' + separator + r'[ \t]*' + reference + r')*'
+        pending += r'(?:[ \t]*' + separator + r'[ \t]*' + partial_reference + r')?[ \t]*(\r?\n)?\Z'
+        def hide_pending(match):
+            # Tek başına kare/bozuk karakter bitmiş metinde normal içerik olabilir.
+            if not streaming and match.group().strip() in ('\ufffd', '\u25a1'):
+                return match.group()
+            return match.group(1) or ''
+        part = re.sub(pending, hide_pending, part, flags=re.I)
+        marker = r'(?:' + opening + r'[ \t]*|(?<!\w))cite(?:[ \t]*' + separator + r'[ \t]*' + reference + r')+[ \t]*'
+        # Kapanış eksikse yalnız tanınan referansları sil; ardından gelen normal cümleyi yutma.
+        part = re.sub(marker + r'(?:[\ue201\ufffd\u25a1]|(?=[\s.,;:!?)\]]|$))', '', part, flags=re.I)
         part = re.sub(r'[\ue200\ufffd\u25a1]\s*cite\?[^\n\ue201]*?(?:\ue201|[.!](?=\s|$)|$)', '', part, flags=re.I)
         alternatives = '|'.join(re.escape(note).replace(r'\ ',r'\s+') for note in sorted(notes,key=len,reverse=True))
         part = re.sub(r'(?<!\S)cite\?\s*(?:'+alternatives+r')(?=\s*(?:[.!?](?:\s|$)|$))\s*[.!?]?', '', part, flags=re.I)
-        opening = part.rfind('\ue200')
-        if opening >= 0 and '\ue201' not in part[opening:]:
-            pending = part[opening+1:].lstrip().casefold()
-            if 'cite'.startswith(pending) or pending.startswith('cite'):
-                part = part[:opening]
         if tail and streaming:
             match = re.search(r'(?<!\S)(c(?:i(?:t(?:e\??)?)?)?(?:\?\s*[^\n]*)?)$',part,re.I)
             if match:
