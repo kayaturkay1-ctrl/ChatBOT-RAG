@@ -10,7 +10,7 @@ numpy>=2.0,<3
 Pillow>=11,<13
 bleach>=6,<7
 markdown-it-py>=4,<5
-requirements.txt
 requirements-citations.txt
 vendor/
 └── evidence_citations-0.2.0-py3-none-any.whl
+-r requirements-citations.txt
