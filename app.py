@@ -21,7 +21,7 @@ from frontend import component_directory, startup_screen
 ROOT = Path(__file__).resolve().parent
 # Üç dosya birlikte güncellenmelidir: yeni runtime fark protokolü eski JS ile karıştırılmamalı.
 # Şema anahtarı, hot-reload sırasında eski Session/component nesnesinin tekrar kullanılmasını önler.
-SESSION_SCHEMA_VERSION = "2026-09-22-raw-citation-cleanup-v17"
+SESSION_SCHEMA_VERSION = "2026-09-23-citation-library-v02-v21"
 
 
 @st.cache_resource
