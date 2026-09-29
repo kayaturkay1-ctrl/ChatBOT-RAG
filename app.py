@@ -21,7 +21,7 @@ from frontend import component_directory, startup_screen
 ROOT = Path(__file__).resolve().parent
 # Üç dosya birlikte güncellenmelidir: yeni runtime fark protokolü eski JS ile karıştırılmamalı.
 # Şema anahtarı, hot-reload sırasında eski Session/component nesnesinin tekrar kullanılmasını önler.
-SESSION_SCHEMA_VERSION = "2026-09-23-citation-library-v02-v21"
+SESSION_SCHEMA_VERSION = "2026-09-28-citation-engine-v040-v25"
 
 
 @st.cache_resource
@@ -69,16 +69,16 @@ def dismiss_pdf_upload():
     st.session_state["_pdf_dialog_open"] = False
 
 
-@st.dialog("Ortak PDF yükle", width="medium", on_dismiss=dismiss_pdf_upload)
+@st.dialog("Ortak PDF koleksiyonu yükle", width="medium", on_dismiss=dismiss_pdf_upload)
 def pdf_upload_dialog():
     session = st.session_state.research_session
     shared = session.knowledge.snapshot_for(session)
-    st.caption("Yeni PDF, mevcut yapıdaki gibi bütün kullanıcıların ortak indeksini günceller.")
+    st.caption("Seçili PDF’ler birlikte sorgulanır; bütün kullanıcıların ortak belge koleksiyonunu günceller. En fazla 8 PDF, dosya başına 20 MB, toplam 80 MB.")
     info = shared["embedding_engine"]
     st.caption(f"E5: {info['backend'].upper()} / {info['device'].upper()} · {info['threads']} thread · {info['file']}")
     epoch = st.session_state.get("_pdf_upload_epoch", 0)
     uploaded = st.file_uploader("PDF seç veya buraya sürükle", type=["pdf"],
-                                max_upload_size=20, key=f"native-pdf-{epoch}",
+                                max_upload_size=20, accept_multiple_files=True, key=f"native-pdf-{epoch}",
                                 disabled=bool(shared["busy"] or session.busy or not shared["storage_ready"]))
     profile = (shared.get("ingestion") or {}).get("profile")
     with st.expander("Açılış süreleri"):
@@ -95,7 +95,7 @@ def pdf_upload_dialog():
             st.caption("Hazır indeksi indirip GitHub'da default.pdf ile aynı klasöre default.index.zip adıyla ekle. Aynı PDF ve model kullanıldığında tekrar vektörlenmez.")
             st.download_button("Varsayılan PDF hazır indeksini indir", data=store.export_default,
                                file_name="default.index.zip", mime="application/zip", on_click="ignore")
-    if uploaded is not None:
+    if uploaded:
         try:
             session.start_native_pdf_upload(uploaded)
         except (ValueError, OSError) as error:
