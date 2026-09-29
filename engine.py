@@ -4,6 +4,19 @@
 # Model ve okunur indeks ortak; sohbet, fotoğraf ve değişebilir istek bilgileri kullanıcıya özeldir.
 # Önbellekler hesaplanan veriyi yeniden kullanır; kaynak doğrulama kurallarını atlamaz.
 
+try:
+    import evidence_citations as _citation_package
+except ModuleNotFoundError as exc:
+    if exc.name != "evidence_citations":
+        raise
+    raise RuntimeError("Citation kütüphanesi kurulu değil. Aynı Python ortamında python kur_citations.py çalıştırın.") from exc
+CITATION_LIBRARY_VERSION = _citation_package.__version__
+if CITATION_LIBRARY_VERSION != "0.4.0":
+    raise RuntimeError(
+        f"Citation sürümü uyuşmuyor: beklenen 0.4.0, yüklenen {CITATION_LIBRARY_VERSION}. "
+        "Aynı Python ortamında python kur_citations.py çalıştırıp Streamlit'i yeniden başlatın. "
+        f"Yüklenen dosya: {_citation_package.__file__}")
+
 import os
 # Native hesaplama havuzları Streamlit ve ağ işçileri için CPU payı bırakır.
 # Dağıtım ortamındaki açık ayarlar korunur.
@@ -65,7 +78,7 @@ def pdf_okuyucu(pdf_yolu, parent_boyutu=1000, parent_kesisim=200, child_boyutu=2
     for i in range(0, len(tam_metin), parent_adim):
         check_cancel()
         parent = tam_metin[i : i + parent_boyutu].strip()
-        if len(parent) > 30:
+        if parent:
             # Haritaya (Hash Map) kimlikleri kaydet! 
             parent_hash_map[parent_id] = parent
             ham_parent = tam_metin[i : i + parent_boyutu]
@@ -90,7 +103,7 @@ def pdf_okuyucu(pdf_yolu, parent_boyutu=1000, parent_kesisim=200, child_boyutu=2
         check_cancel()
         for j in range(0, len(p_metin), child_adim):
             child = p_metin[j : j + child_boyutu].strip()
-            if len(child) > 30:
+            if child:
                 # 1. Normal listeye yazıyı ekle
                 child_parcalar.append(child)
                 
@@ -765,7 +778,29 @@ hedefini uygulama.
         skorlar, indeksler = np.empty((1, 0)), np.empty((1, 0), dtype=np.int64)
     else:
         faiss.omp_set_num_threads(max(1, int(os.getenv("FAISS_NUM_THREADS", "2"))))
-        skorlar, indeksler = arama_motoru.search(soru_vektoru, max(1, min(int(k_adet), arama_motoru.ntotal)))
+        parent_hedefi = max(1, min(int(k_adet), len(parent_hash_map), arama_motoru.ntotal))
+        arama_siniri = min(arama_motoru.ntotal, max(parent_hedefi, min(4096, parent_hedefi * 32)))
+        aday_sayisi = min(arama_siniri, max(parent_hedefi, 8))
+        while True:
+            if cancel is not None and cancel.is_set():
+                raise RuntimeAkisHatasi("cancelled", "Yanıt durduruldu.")
+            aday_skorlari, aday_indeksleri = arama_motoru.search(soru_vektoru, aday_sayisi)
+            if cancel is not None and cancel.is_set():
+                raise RuntimeAkisHatasi("cancelled", "Yanıt durduruldu.")
+            secili_skorlar, secili_indeksler, secili_parentlar = [], [], set()
+            for aday_skor, aday_id in zip(aday_skorlari[0], aday_indeksleri[0]):
+                aday_id = int(aday_id)
+                parent_id = child_to_parent_map.get(aday_id)
+                if aday_id < 0 or parent_id not in parent_hash_map or parent_id in secili_parentlar:
+                    continue
+                secili_parentlar.add(parent_id)
+                secili_skorlar.append(float(aday_skor));secili_indeksler.append(aday_id)
+                if len(secili_parentlar) >= parent_hedefi:
+                    break
+            if len(secili_parentlar) >= parent_hedefi or aday_sayisi >= arama_siniri:
+                skorlar, indeksler = [secili_skorlar], [secili_indeksler]
+                break
+            aday_sayisi = min(arama_siniri, aday_sayisi * 2)
     runtime_guncelle(telemetri, faiss_ms=round((time.perf_counter() - faiss_baslangic) * 1000, 2),
                       retrieval=[{"child": int(c), "parent": int(child_to_parent_map[c]), "score": float(skorlar[0][i])}
                                  for i, c in enumerate(indeksler[0]) if c != -1])
@@ -1143,7 +1178,7 @@ KULLANICI SORUSU:
                 runtime_kaynaklar_hazir(telemetri, final_kaynaklar)
                 yield temiz_cevap, giden_istek_log, token_html_karti
                 citation_prepare_stop(kaynak_isi)
-                sentence_citations = runtime_semantik_citationlar(temiz_cevap, final_kaynaklar, document_id=(telemetri.get("document") or {}).get("id"), raw_answer=cevap_metni, diagnostics=telemetri.setdefault("citation_diagnostics", {}), prepared=kaynak_isi["prepared"])
+                sentence_citations = citation_finalize(temiz_cevap, final_kaynaklar, telemetri, cevap_metni, kaynak_isi["prepared"])
                 citation_check_cancel(kaynak_isi["prepared"])
                 telemetri["source_kind"] = "cited"
                 runtime_bitir(telemetri, son_usage, final_kaynaklar, maliyet=tahmini_maliyet, sentence_citations=sentence_citations)
@@ -1370,7 +1405,7 @@ KULLANICI SORUSU:
                 runtime_kaynaklar_hazir(telemetri, final_kaynaklar, web_arama_sayisi)
                 yield cevap_metni, giden_istek_log, token_html_karti
                 citation_prepare_stop(kaynak_isi)
-                sentence_citations = runtime_semantik_citationlar(cevap_metni, final_kaynaklar, document_id=(telemetri.get("document") or {}).get("id"), raw_answer=ham_cevap_metni, diagnostics=telemetri.setdefault("citation_diagnostics", {}), prepared=kaynak_isi["prepared"])
+                sentence_citations = citation_finalize(cevap_metni, final_kaynaklar, telemetri, ham_cevap_metni, kaynak_isi["prepared"])
                 citation_check_cancel(kaynak_isi["prepared"])
                 runtime_bitir(telemetri, usage, final_kaynaklar, web_arama_sayisi, reasoning_token if output_detaylari is not None else None, cached_token if input_detaylari is not None else None, tahmini_maliyet, sentence_citations)
                 # YENİ EKLENDİ - Son güncellemede kaynak notu ve gerçek token/maliyet bilgisi gelir
@@ -1514,6 +1549,7 @@ def runtime_baslat(history=None, model_secimi="1"):
         "web_calls": 0, "retrieval": [], "sources": [], "tokens": None,
         "sentence_citations": [],
         "pdf_name": aktif_pdf_adi, "source_kind": "cited", "web_used": False,
+        "documents": globals().get("_documents", []),
         "document": (globals()["_document_descriptor"] if "_document_descriptor" in globals()
                      else ui_pdf_descriptor(ui_pdf_active())),
         "_clock": time.perf_counter(),
@@ -1884,6 +1920,9 @@ def ui_pdf_register(path):
             pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale), alpha=False)
             thumbnails.append({"page": number + 1, "image": "data:image/png;base64," + base64.b64encode(pix.tobytes("png")).decode("ascii")})
         item = {"id": uuid.uuid4().hex, "path": path, "signature": signature, "name": os.path.basename(path), "pages": pdf.page_count, "thumbnails": thumbnails, "parents": {}, "outline": ui_pdf_outline(pdf)}
+    # [C04] Değişmez PDF kimliği ve bütünlüğü CitationEngine tarafından kaydedilir.
+    registered = citation_engine().register_pdf(path, document_id=item["id"])
+    item["sha256"] = registered.sha256
     with state["lock"]:
         state["documents"][item["id"]] = item
         while len(state["documents"]) > 8:
@@ -1946,21 +1985,21 @@ def ui_pdf_page_request(raw):
         with fitz.open(item["path"]) as pdf:
             rects, kind = [], "none"
             # Cümle atfı ancak parent'ın kayıtlı metni ve gerçek sayfadaki tekil konumu uyuşursa boyanır.
-            candidates = parent.get("pages", []) if quote and request.get("auto_page") else [number]
-            located = []
             if quote and parent:
-                for candidate in dict.fromkeys(candidates):
-                    if not isinstance(candidate, int) or not 1 <= candidate <= pdf.page_count:
-                        continue
-                    segments = [segment for segment in parent.get("segments", []) if isinstance(segment,dict) and segment.get("page") == candidate]
-                    page_text = "\n".join(str(segment.get("text", "")) for segment in segments)
-                    allowed = citation_literal_span(page_text, context or quote) is not None and citation_literal_span(context or page_text, quote) is not None
-                    if not allowed:
-                        continue
-                    for found in citation_pdf_matches(pdf[candidate - 1], quote, context):
-                        located.append((candidate, found["rects"]))
-                if len(located) == 1:
-                    number, rects = located[0];kind = "quote"
+                verifier = citation_engine()
+                spans = verifier.location(request.get("location_id"), document_id=item["id"],
+                    parent_id=request.get("parent_id"), page=None if request.get("auto_page") else number)
+                if spans is None:
+                    # Eski kayıtta konum anahtarı yoksa yeniden karar yine motordan alınır.
+                    source = source_from_mapping(dict(parent, kind="pdf", parent_id=request.get("parent_id"),
+                        passage=parent.get("passage") or parent.get("text", ""), title=item["name"]), item["id"])
+                    checked = verifier.verify(quote, sources=[source], citations=[dict(answer=quote,
+                        source_id=source.id, quote=quote, context=context or quote,
+                        page=None if request.get("auto_page") else number)], timeout=10)
+                    spans = checked.citations[0].get("spans", []) if checked.citations else []
+                if spans:
+                    chosen = next((span for span in spans if span["page"] == number), spans[0])
+                    number, rects, kind = chosen["page"], chosen["rects"], "quote"
             page = pdf[number - 1]
             # Genel pasaj görünümü açıkça istendiğinde kullanılabilir; başarısız cümle atfının yedeği değildir.
             if not quote and parent:
@@ -1988,7 +2027,7 @@ def ui_pdf_page_request(raw):
                 images.move_to_end(image_key)
             result = {"request_id": request_id, "document_id": item["id"], "page": number, "pages": item["pages"], **rendered, "rects": rects, "highlight_kind": kind}
         return json.dumps(result, ensure_ascii=False)
-    except (OSError, ValueError, TypeError, KeyError, RuntimeError, AttributeError) as error:
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError, AttributeError, VerificationTimeout, CapacityExceeded) as error:
         return json.dumps({"request_id": request_id, "error": str(error)}, ensure_ascii=False)
 
 
@@ -2058,12 +2097,99 @@ arama_motoru=None
 
 # Citation fonksiyonları kurulu kütüphaneden bu namespace'e bağlanır.
 # Mevcut bind_core() kullanıcı/PDF izolasyonunu aynı şekilde uygular.
-from evidence_citations.compat import install_legacy_functions
-install_legacy_functions(globals())
+# [C04] RAG yalnız yetkili pasajları taşır; kabul, kapsam ve koordinat kararı kütüphanenindir.
+from evidence_citations import (CitationEngine, SharedPDFExecutor, Source, Segment,
+    VerificationCancelled, VerificationTimeout, CapacityExceeded, InvalidInput)
+from evidence_citations.integration import (
+    clean_display as kaynak_notunu_duzelt, collect_sources as runtime_kaynaklar,
+    inline_instructions as citation_generation_instructions,
+    prepare_start as citation_prepare_start, prepare_feed as citation_prepare_feed,
+    prepare_stop as citation_prepare_stop, prepare_context as citation_prepare_context,
+    check_cancel as _citation_check_cancel, pdf_index as citation_pdf_index,
+    pdf_matches as citation_pdf_matches, literal_span as citation_literal_span,
+    source_from_mapping, PDF_LOCK as CITATION_PDF_LOCK)
 
-CORE_FUNCTION_NAMES=('pdf_okuyucu', 'DATA_SET_UPDATE', 'ui_image_validate', 'ui_image_paths', 'ui_image_manifest', 'ui_image_content', 'ui_image_messages', 'ui_image_log', 'runtime_istek_kayitlari', 'runtime_istek_iptal', 'runtime_api_ayarlari', 'runtime_model_akisi', 'runtime_hata_bilgisi', 'kaynak_notunu_duzelt', 'metin_ayikla', 'token_karti_olustur', 'token_karti_detayli_olustur', 'ana_fikir_cikar', 'hafiza_ozetlerini_hazirla', 'rag_asistanina_sor', 'pdf_guncelle', 'runtime_baslat', 'runtime_guncelle', 'runtime_ilk_token', 'runtime_json', 'runtime_alan', 'runtime_kaynaklar', 'citation_embedding_metin', 'citation_gorunur_metin', 'citation_cumle_parcalari', 'citation_generation_instructions', 'citation_strip_internal_notes', 'citation_strip_metadata', 'citation_protocol_mask', 'citation_prepare_context', 'citation_check_cancel', 'citation_cached', 'citation_text_profile', 'citation_cached_evidence', 'citation_cached_source_index', 'citation_candidates', 'citation_preview_records', 'citation_prepare_start', 'citation_prepare_feed', 'citation_prepare_stop', 'citation_metadata_records', 'citation_table_cells', 'citation_fold', 'citation_number', 'citation_quantity_facts', 'citation_surface_index', 'citation_surface_occurrences', 'citation_condition_facts', 'citation_supported_part', 'citation_quantity_identity', 'citation_entity_anchors', 'citation_quantity_values', 'citation_value_conflict', 'citation_source_index', 'citation_resolve_quote', 'citation_authored_records', 'citation_normalize', 'citation_date_values', 'citation_fields', 'citation_units', 'citation_text_index', 'citation_occurrences', 'citation_literal_span', 'citation_field_value_span', 'citation_evidence', 'runtime_semantik_citationlar', 'runtime_kaynaklar_hazir', 'runtime_bitir', 'arayuz_ornek_sorular', 'ui_pdf_registry', 'ui_pdf_outline', 'ui_pdf_parent_sections', 'ui_pdf_register', 'ui_pdf_descriptor', 'ui_pdf_active', 'citation_pdf_index', 'citation_pdf_matches', 'ui_pdf_rectangles', 'ui_pdf_page_request', 'arayuz_belge_bilgisi', 'arayuz_belge_json', 'arayuz_bos_ekran')
 
-CORE_FUNCTION_NAMES += ('citation_field_rows', 'citation_name_role', 'citation_source_units', 'citation_field_evidence')
+def runtime_alan(value, name, default=None):
+    return value.get(name, default) if isinstance(value, dict) else getattr(value, name, default)
+
+
+def citation_check_cancel(prepared):
+    try:
+        _citation_check_cancel(prepared)
+    except VerificationCancelled as exc:
+        raise RuntimeAkisHatasi("cancelled", "Yanıt durduruldu.") from exc
+
+
+def citation_engine():
+    state = _CITATION_RUNTIME
+    with state["lock"]:
+        if "engine" not in state:
+            import atexit
+            workers = max(0, min(8, int(os.getenv("CITATION_PDF_WORKERS", "2"))))
+            pending = max(1, min(256, int(os.getenv("CITATION_MAX_PENDING", "32"))))
+            pool = SharedPDFExecutor(max_workers=workers, max_pending=pending) if workers else None
+            verifier = CitationEngine(mode="strict", integrity=os.getenv("CITATION_INTEGRITY", "auto"),
+                pdf_executor=pool, max_pending=pending,
+                pdf_cache_bytes=max(0, min(64, int(os.getenv("CITATION_CACHE_MB", "16"))))*1024*1024)
+            state.update(engine=verifier, pool=pool)
+            def close():
+                verifier.close(wait=False)
+                if pool is not None:
+                    pool.shutdown(wait=False, cancel_futures=True)
+            atexit.register(close)
+        return state["engine"]
+
+
+def citation_finalize(answer, sources, telemetry, raw_answer, prepared=None):
+    verifier = citation_engine()
+    for key in ("_citation_replay", "_citation_result", "citation_markdown"):
+        telemetry.pop(key, None)
+    document_id = (telemetry.get("document") or {}).get("id")
+    authorized = [source_from_mapping(row, document_id) for row in sources if row.get("kind") == "pdf"]
+    timeout = max(1, min(120, float(os.getenv("CITATION_TIMEOUT_SECONDS", "30"))))
+    started = time.perf_counter()
+    try:
+        result = verifier.verify_answer(raw_answer or answer, sources=authorized,
+            cancel=telemetry.get("_cancel"), timeout=timeout, preparation=prepared,
+            as_of=telemetry.get("citation_as_of"), annotations=telemetry.get("_citation_annotations"))
+        payload = result.to_dict()
+        accepted = {row["source_id"] for row in result.citations}
+        for row in sources:
+            if row.get("kind") != "pdf":
+                continue
+            source = source_from_mapping(row, document_id)
+            row.update(source_id=source.id, document_id=source.document_id,
+                       role="cited" if source.id in accepted else "retrieved")
+        # Ham model kaydı ve yetkili kaynaklar yalnız sunucudaki yeniden kontrol girdisidir.
+        telemetry["_citation_replay"] = {"raw_answer": raw_answer or answer,
+            "sources": authorized, "as_of": telemetry.get("citation_as_of")}
+        telemetry["_citation_result"] = result
+        payload["sources"] = [{key: row.get(key) for key in ("id", "title", "document_id", "parent_id")}
+                              for row in payload["sources"]]
+        telemetry["citation_report"] = payload
+        telemetry["citation_diagnostics"] = result.diagnostics
+        telemetry["citation_status"] = "complete"
+        telemetry["citation_markdown"] = result.to_markdown()
+        return result.citations
+    except (VerificationTimeout, CapacityExceeded, InvalidInput) as exc:
+        # Bir doğrulama hatası cevabı silmez ve "iddia yanlış" sonucuna çevrilmez.
+        reason = ("timeout" if isinstance(exc, VerificationTimeout) else
+                  "capacity_exceeded" if isinstance(exc, CapacityExceeded) else "invalid_input")
+        telemetry["citation_status"] = "incomplete"
+        telemetry["citation_report"] = {"answer": answer, "citations": [], "audit": [],
+            "coverage": [], "coverage_counts": {}, "claims": [], "groups": [], "records": [],
+            "diagnostics": {"reason":reason}, "decision_id":""}
+        telemetry["citation_diagnostics"] = {"library_version":CITATION_LIBRARY_VERSION,
+            "authority":"CitationEngine", "reason":reason, "detail":str(exc)[:300],
+            "elapsed_ms":round((time.perf_counter()-started)*1000, 2)}
+        return []
+    except VerificationCancelled as exc:
+        raise RuntimeAkisHatasi("cancelled", "Yanıt durduruldu.") from exc
+
+CORE_FUNCTION_NAMES = ('pdf_okuyucu', 'DATA_SET_UPDATE', 'ui_image_validate', 'ui_image_paths', 'ui_image_manifest', 'ui_image_content', 'ui_image_messages', 'ui_image_log', 'runtime_istek_kayitlari', 'runtime_istek_iptal', 'runtime_api_ayarlari', 'runtime_model_akisi', 'runtime_hata_bilgisi', 'metin_ayikla', 'token_karti_olustur', 'token_karti_detayli_olustur', 'ana_fikir_cikar', 'hafiza_ozetlerini_hazirla', 'rag_asistanina_sor', 'pdf_guncelle', 'runtime_baslat', 'runtime_guncelle', 'runtime_ilk_token', 'runtime_json', 'runtime_kaynaklar_hazir', 'runtime_bitir', 'arayuz_ornek_sorular', 'ui_pdf_registry', 'ui_pdf_outline', 'ui_pdf_parent_sections', 'ui_pdf_register', 'ui_pdf_descriptor', 'ui_pdf_active', 'ui_pdf_rectangles', 'ui_pdf_page_request', 'arayuz_belge_bilgisi', 'arayuz_belge_json', 'arayuz_bos_ekran', 'runtime_alan', 'citation_check_cancel', 'citation_engine', 'citation_finalize')
+
+# [C04] Eşleştirme fonksiyonları host namespace içine kopyalanmaz.
 
 """Streamlit çalışma katmanı: ortak PDF/FAISS, kullanıcı başına ayrı sohbet.
 
@@ -2085,7 +2211,8 @@ from contextlib import nullcontext
 import importlib.util
 import engine
 
-PDF_LOCK = threading.RLock()
+PDF_LOCK = CITATION_PDF_LOCK
+_CITATION_RUNTIME = {"lock": threading.RLock()}
 API_SLOTS = threading.BoundedSemaphore(max(1, int(os.getenv("MAX_API_CONCURRENCY", "8"))))
 
 # ============================================================
@@ -2600,10 +2727,10 @@ class DocumentStore:
     başlatmalarda kalıcı olmayabileceğinden default.pdf her zaman güvenli fallback'tir.
     """
     MAX_BYTES = 160 * 1024 * 1024
-    FORMAT = "e5-parent1000-child250-v2:" + hashlib.sha256(E5_MODEL_PATH.encode()).hexdigest()[:16]
+    FORMAT = "e5-parent1000-child250-v4-short-text:" + hashlib.sha256(E5_MODEL_PATH.encode()).hexdigest()[:16]
     # Aynı boyut, aynı vektör uzayı demek değildir: INT8/FP32 indeksleri karışmasın.
     if E5_BACKEND != "torch" or E5_DTYPE != "float32" or E5_REVISION:
-        FORMAT = "e5-parent1000-child250-v3:" + hashlib.sha256(
+        FORMAT = "e5-parent1000-child250-v4-short-text-config:" + hashlib.sha256(
             json.dumps([E5_MODEL_PATH, E5_BACKEND, E5_DTYPE, E5_ONNX_FILE, E5_REVISION]).encode()).hexdigest()[:24]
 
     def __init__(self, root):
@@ -2655,7 +2782,7 @@ class DocumentStore:
             "parent_hash_map", "pdf_parent_kaynaklari", "child_parcalar",
             "child_to_parent_map", "aktif_pdf_adi"
         )}
-        meta.update(kind=kind, summary=ns.get("_saved_document_summary"), viewer=ns.get("_saved_viewer"))
+        meta.update(kind=kind, summary=ns.get("_saved_document_summary"), viewer=ns.get("_saved_viewer"), collection=ns.get("_collection_manifest"))
         parts = {
             "pdf": Path(path).read_bytes(),
             "index": faiss.serialize_index(ns["arama_motoru"]).tobytes(),
@@ -2790,8 +2917,7 @@ def bind_core(ns):
 
     # PyMuPDF aynı process'te farklı thread'lerden kontrolsüz çağrılmasın.
     for name in (
-        "pdf_okuyucu", "ui_pdf_register", "ui_pdf_page_request", "ui_pdf_parent_sections",
-        "citation_authored_records", "runtime_semantik_citationlar"
+        "pdf_okuyucu", "ui_pdf_register", "ui_pdf_page_request", "ui_pdf_parent_sections"
     ):
         original = ns[name]
 
@@ -2912,6 +3038,9 @@ class SharedKnowledgeBase:
         return namespace(folder, self.api_key, encoder or E5)
 
     def _cleanup_namespace(self, ns):
+        registry = ns["ui_pdf_registry"]()
+        for document_id in list(registry["documents"]):
+            ns["citation_engine"]().remove_document(document_id)
         try:
             ns["client"].close()
         except Exception:
@@ -3009,12 +3138,20 @@ class SharedKnowledgeBase:
     def start_ingest(self, path, owner, kind="uploaded"):
         # Kaynak dosyayı hemen shared temp alana kopyala. Böylece yükleyen browser
         # kapanırsa bile global ingestion yarıda dosyasız kalmaz.
-        source = Path(path)
+        source_paths = [Path(item) for item in path] if isinstance(path, (list, tuple)) else [Path(path)]
+        if not 1 <= len(source_paths) <= 8 or sum(item.stat().st_size for item in source_paths)>80*1024*1024:
+            raise ValueError("En fazla 8 PDF ve toplam 80 MB seçin.")
+        source = source_paths[0]
         incoming_dir = self.folder / ("incoming-" + uuid.uuid4().hex)
         incoming_dir.mkdir()
         incoming = incoming_dir / Path(source.name.replace("\\", "/")).name
         try:
-            shutil.copyfile(source, incoming)
+            incoming_paths = []
+            for index, item in enumerate(source_paths):
+                subfolder=incoming_dir/str(index);subfolder.mkdir()
+                copied=subfolder/Path(item.name.replace("\\","/")).name
+                shutil.copyfile(item,copied);incoming_paths.append(copied)
+            incoming=incoming_paths[0]
         except Exception:
             shutil.rmtree(incoming_dir, ignore_errors=True)
             raise
@@ -3045,7 +3182,10 @@ class SharedKnowledgeBase:
 
         def job():
             try:
-                self._ingest(str(incoming), kind=kind, save_global=True)
+                if len(incoming_paths)>1:
+                    self._ingest_collection(incoming_paths,kind=kind,save_global=True)
+                else:
+                    self._ingest(str(incoming), kind=kind, save_global=True)
             finally:
                 shutil.rmtree(incoming_dir, ignore_errors=True)
 
@@ -3234,6 +3374,8 @@ class SharedKnowledgeBase:
                 "parent_sections": cached.get("parent_sections") if isinstance(cached.get("parent_sections"), dict) else {},
                 "_cached_parent_sections": True,
             }
+            registered = ns["citation_engine"]().register_pdf(real, document_id=item["id"])
+            item["sha256"] = registered.sha256
             state = ns["ui_pdf_registry"]()
             with state["lock"]:
                 state["documents"][item["id"]] = item
@@ -3245,7 +3387,8 @@ class SharedKnowledgeBase:
         self._progress("Kaynak haritası oluşturuluyor…", "mapping")
         finish_started = time.perf_counter()
         profile = ns.setdefault("_ingest_profile", {})
-        candidate["parents"] = dict(ns["pdf_parent_kaynaklari"])
+        candidate["parents"] = {key:value for key,value in ns["pdf_parent_kaynaklari"].items()
+                                if not value.get("document_id") or value["document_id"]==candidate["id"]}
         if candidate.pop("_cached_parent_sections", False):
             candidate["section_signature"] = (id(candidate["parents"]), len(candidate["parents"]))
         registry = ns["ui_pdf_registry"]()
@@ -3395,8 +3538,104 @@ class SharedKnowledgeBase:
             if not activated:
                 self._cleanup_namespace(ns)
 
+    def _ingest_collection(self, source_paths, kind="uploaded", save_global=True, cached=None):
+        """One retrieval index, separate immutable PDFs and source identities."""
+        if not 1 <= len(source_paths) <= 8:
+            raise ValueError("Bir koleksiyonda 1–8 PDF olabilir.")
+        ingest_encoder = BoundE5(cancel_getter=lambda: self.ingest_cancel, progress_getter=lambda: self._embedding_progress)
+        self._ingest_encoder = ingest_encoder
+        ns = self._new_namespace(ingest_encoder)
+        ns.update(_stage_progress=self._progress, _ingest_cancel=self.ingest_cancel,
+                  _ingest_started=time.perf_counter())
+        activated = False
+        try:
+            folder = Path(ns["index_dosyasi"]).parent
+            manifest, documents, children, child_map, parents, metadata = [], [], [], {}, {}, {}
+            total_pages = 0
+            for index, source_path in enumerate(source_paths):
+                self._check_ingestion()
+                original = Path(source_path)
+                display_name = original.name
+                target = folder / f"document-{index}.pdf"
+                shutil.copyfile(original, target)
+                self._progress(f"PDF {index+1}/{len(source_paths)} okunuyor: {display_name}", "extracting")
+                local_children, local_child_map, local_parents, local_meta = ns["pdf_okuyucu"](str(target), kaynak_bilgisi=True)
+                candidate = ns["ui_pdf_register"](str(target))
+                candidate["name"] = display_name
+                total_pages += candidate["pages"]
+                if total_pages > int(os.getenv("MAX_PDF_PAGES", "200")):
+                    raise ValueError("Koleksiyon toplam sayfa sınırını aşıyor.")
+                parent_offset, child_offset = len(parents), len(children)
+                own_meta = {}
+                for parent_id, text in local_parents.items():
+                    global_id = parent_offset+parent_id
+                    parents[global_id] = text
+                    mapped = dict(local_meta[parent_id], document_id=candidate["id"], title=display_name)
+                    metadata[global_id] = mapped;own_meta[global_id] = mapped
+                candidate["parents"] = own_meta
+                children.extend(local_children)
+                child_map.update({child_offset+key:parent_offset+value for key,value in local_child_map.items()})
+                if len(children)>int(os.getenv("MAX_PDF_CHUNKS","20000")) or sum(map(len,parents.values()))>int(os.getenv("MAX_PDF_TEXT_CHARS","2000000"))*2:
+                    raise ValueError("Koleksiyon metin veya parça sınırını aşıyor.")
+                manifest.append({"entry":target.name,"name":display_name})
+                documents.append(candidate)
+            ns.update(child_parcalar=children,child_to_parent_map=child_map,parent_hash_map=parents,
+                      pdf_parent_kaynaklari=metadata,aktif_pdf_adi=f"Belgeler ({len(documents)}).pdf",
+                      _collection_manifest=manifest)
+            self._progress("Koleksiyon vektörleri hazırlanıyor…", "embedding")
+            reusable = (cached and not cached.get("needs_reindex") and
+                        children==cached["meta"].get("child_parcalar") and
+                        parents=={int(key):value for key,value in cached["meta"].get("parent_hash_map",{}).items()})
+            if reusable:
+                index=engine.faiss.deserialize_index(np.frombuffer(cached["index"],dtype=np.uint8))
+                if index.d!=E5.get_sentence_embedding_dimension() or index.ntotal!=len(children) or index.metric_type!=engine.faiss.METRIC_INNER_PRODUCT:
+                    raise ValueError("Koleksiyon indeksi uyuşmuyor.")
+                ns["arama_motoru"]=index
+            else:
+                vectors=ingest_encoder.encode(["passage: "+text for text in children],normalize_embeddings=True,convert_to_numpy=True)
+                ns["arama_motoru"]=engine.faiss.IndexFlatIP(vectors.shape[1]);ns["arama_motoru"].add(vectors)
+            ns["_documents"]=[ns["ui_pdf_descriptor"](document) for document in documents]
+            # Existing index archive keeps four hashed members; its pdf member
+            # contains a bounded collection container when metadata says so.
+            bundle=folder/"collection.pdfbundle"
+            with zipfile.ZipFile(bundle,"w",compression=zipfile.ZIP_STORED) as archive:
+                for item in manifest:
+                    archive.write(folder/item["entry"],item["entry"])
+            ns["_pdf_digest"]=hashlib.sha256(bundle.read_bytes()).hexdigest()
+            ns["model"]=E5
+            ns["_ingest_profile"]={"documents":len(documents),"pages":total_pages,"chunks":len(children),"reused_collection_index":bool(reusable)}
+            self._activate(ns,str(bundle),documents[0],kind,save_global=save_global)
+            activated=True
+        finally:
+            if not activated:
+                self._cleanup_namespace(ns)
+
+    def _restore_collection(self, saved, save_global=False):
+        manifest=saved["meta"].get("collection")
+        if not isinstance(manifest,list) or not 1<=len(manifest)<=8:
+            raise ValueError("Koleksiyon manifesti geçersiz.")
+        with zipfile.ZipFile(io.BytesIO(saved["pdf"])) as archive:
+            expected={f"document-{i}.pdf" for i in range(len(manifest))}
+            if len(archive.namelist())!=len(expected) or set(archive.namelist())!=expected or sum(info.file_size for info in archive.infolist())>80*1024*1024:
+                raise ValueError("Koleksiyon arşivi geçersiz veya çok büyük.")
+            with tempfile.TemporaryDirectory(dir=self.folder,prefix="collection-restore-") as directory:
+                paths=[]
+                for index,item in enumerate(manifest):
+                    if item.get("entry")!=f"document-{index}.pdf":
+                        raise ValueError("Koleksiyon dosya sırası geçersiz.")
+                    name=Path(str(item.get("name", "document.pdf")).replace("\\","/")).name
+                    if not name.lower().endswith('.pdf'):
+                        raise ValueError("Koleksiyon PDF adı geçersiz.")
+                    folder=Path(directory)/str(index);folder.mkdir()
+                    path=folder/name;path.write_bytes(archive.read(item["entry"]));paths.append(path)
+                # Register fresh immutable PDF IDs. Reuse the checked index only
+                # when reconstructed text and child ordering are identical.
+                self._ingest_collection(paths,kind=saved["meta"].get("kind","uploaded"),save_global=save_global,cached=saved)
+
     def _restore_saved(self, saved, save_global=False, source_scope="global"):
         meta = saved["meta"]
+        if meta.get("collection"):
+            return self._restore_collection(saved,save_global=save_global)
         if saved.get("needs_reindex"):
             # Model/parçalama değişiminde kullanıcının kayıtlı PDF'sini kaybetme.
             name = Path(str(meta["aktif_pdf_adi"]).replace("\\", "/")).name
@@ -3575,6 +3814,8 @@ class Session:
         self.runtime = {}
         self.token_card = engine.varsayilan_token_karti
         self.request_log = "Henüz bir istek gönderilmedi."
+        self.citation_runs = OrderedDict()
+        self._citation_cancel = threading.Event()
         self.photo = None
         self.photo_preview = ""
         self.photo_manifest = engine.ui_image_manifest(None)
@@ -3709,7 +3950,11 @@ class Session:
         if action == "restore":
             self.knowledge.ensure_ready()
             return
+        if action == "citation_reverify":
+            self._reverify_citations(command)
+            return
         if action == "stop":
+            self._citation_cancel.set()
             if self.busy == "chat" and self.active_telemetry is not None:
                 self.active_telemetry["_cancel"].set()
             self.knowledge.cancel_ingest(self)
@@ -3813,7 +4058,108 @@ class Session:
             return
         raise ValueError("Bilinmeyen işlem.")
 
+    def _reverify_citations(self, command):
+        if self.busy or self.closed:
+            raise ValueError("Mevcut işlemin tamamlanmasını bekleyin.")
+        request_id = command.get("request_id")
+        saved = self.citation_runs.get(request_id)
+        if saved is None:
+            raise ValueError("Bu cevabın yeniden kontrol girdisi artık bellekte değil.")
+        from dataclasses import replace
+        from evidence_citations import ClaimAnnotation, EvidenceScope
+        settings = command.get("annotations") or saved["input"].get("settings") or {"sources":{}, "annotations":{}}
+        if not isinstance(settings, dict) or set(settings)-{"sources","annotations"} or len(json.dumps(settings)) > 128000:
+            raise ValueError("Geçersiz veya fazla büyük anotasyon girdisi.")
+        source_settings = settings.get("sources", {})
+        record_settings = settings.get("annotations", {})
+        if not isinstance(source_settings, dict) or not isinstance(record_settings, dict):
+            raise ValueError("sources ve annotations nesne olmalıdır.")
+        original = saved["input"]
+        authorized = {source.id:source for source in original["sources"]}
+        if set(source_settings)-set(authorized):
+            raise ValueError("Bu cevabın dışında bir kaynağa anotasyon verilemez.")
+        sources = []
+        for source in original["sources"]:
+            update = source_settings.get(source.id, {})
+            if not isinstance(update, dict) or set(update)-{"scope","facts","tables"}:
+                raise ValueError("Kaynakta yalnız scope, facts ve tables değiştirilebilir.")
+            sources.append(replace(source, **update))
+        known_records = {record["record_id"] for record in saved["result"].records}
+        if set(record_settings)-known_records:
+            raise ValueError("Anotasyon bilinmeyen bir kayda ait.")
+        annotations = {key:ClaimAnnotation(**value) for key,value in record_settings.items()}
+        as_of = command.get("as_of", original.get("as_of")) or None
+        if as_of:
+            from datetime import date
+            if not isinstance(as_of, str) or date.fromisoformat(as_of).isoformat()!=as_of:
+                raise ValueError("Tarih YYYY-MM-DD biçiminde olmalıdır.")
+        self._citation_cancel = threading.Event()
+        self.busy = "citation"
+        cancel = self._citation_cancel
+        def work():
+            try:
+                result = citation_engine().verify_answer(original["raw_answer"], sources=sources,
+                    annotations=annotations, as_of=as_of, cancel=cancel,
+                    timeout=max(1,min(120,float(os.getenv("CITATION_TIMEOUT_SECONDS","30")))))
+                payload = result.to_dict()
+                payload["sources"] = [{key:row.get(key) for key in ("id","title","document_id","parent_id")}
+                                      for row in payload["sources"]]
+                accepted = {row["source_id"] for row in result.citations}
+                with self.lock:
+                    if self.closed or cancel.is_set():
+                        return
+                    for index,row in enumerate(self.rows):
+                        previous = row.get("telemetry") or {}
+                        if previous.get("id") != request_id:
+                            continue
+                        mapped = [dict(source,role="cited" if source.get("source_id") in accepted else "retrieved")
+                                  if source.get("kind")=="pdf" else source for source in previous.get("sources",[])]
+                        data = dict(previous, sentence_citations=result.citations, sources=mapped,
+                            citation_report=payload, citation_diagnostics=result.diagnostics,
+                            citation_status="complete", citation_markdown=result.to_markdown())
+                        self.rows[index] = dict(row,telemetry=data)
+                        if self.runtime.get("id")==request_id:
+                            self.runtime=data
+                    self.citation_runs[request_id] = {"input":dict(original,sources=sources,as_of=as_of,settings=settings),"result":result}
+                    self.touch()
+            except VerificationTimeout:
+                with self.lock:
+                    self.error={"id":uuid.uuid4().hex,"message":"Yeniden kontrol süre sınırına ulaştı. Önceki sonuç korundu."}
+            except VerificationCancelled:
+                pass
+            except Exception as exc:
+                with self.lock:
+                    self.error={"id":uuid.uuid4().hex,"message":"Yeniden kontrol tamamlanamadı: "+str(exc)[:300]}
+            finally:
+                with self.lock:
+                    self.busy="";self.touch()
+                if self.closed:
+                    self._cleanup_if_idle()
+        self.worker = threading.Thread(target=work,name="citation-reverify",daemon=True)
+        self.worker.start()
+
     def start_native_pdf_upload(self, uploaded):
+        if isinstance(uploaded, (list,tuple)):
+            if not 1<=len(uploaded)<=8 or sum(file.size for file in uploaded)>80*1024*1024:
+                raise ValueError("En fazla 8 PDF ve toplam 80 MB seçin.")
+            with self.lock:
+                if self.closed or self.busy or self.uploads:
+                    raise ValueError("Mevcut işlemin tamamlanmasını bekleyin.")
+                with tempfile.TemporaryDirectory(dir=self.folder,prefix="native-collection-") as directory:
+                    paths=[]
+                    for index,file in enumerate(uploaded):
+                        name=Path(file.name.replace("\\","/")).name
+                        if not name.lower().endswith('.pdf') or not 0<file.size<=20*1024*1024:
+                            raise ValueError("Her PDF en fazla 20 MB olabilir.")
+                        folder=Path(directory)/str(index);folder.mkdir()
+                        path=folder/name;file.seek(0)
+                        payload=file.read(file.size+1)
+                        if len(payload)!=file.size:
+                            raise ValueError("PDF aktarımı eksik.")
+                        path.write_bytes(payload);paths.append(path)
+                    self.knowledge.start_ingest(paths,self,kind="uploaded")
+                self.touch()
+            return
         """Streamlit'in binary aktarımını mevcut ortak ingestion akışına bağlar."""
         name = Path(str(uploaded.name).replace("\\", "/")).name
         size = int(uploaded.size)
@@ -3940,6 +4286,7 @@ class Session:
         self.runtime = {}
         self.reset_id = uuid.uuid4().hex
         self.reset_reason = reason
+        self.citation_runs.clear()
         self.token_card = engine.varsayilan_token_karti
         self.request_log = "Henüz bir istek gönderilmedi."
         self.error = None
@@ -4077,6 +4424,12 @@ class Session:
         with self.lock:
             if self.closed or self.active_telemetry is not telemetry or not self.history or not self.rows:
                 return
+            if phase == "complete" and telemetry.get("_citation_replay"):
+                self.citation_runs[telemetry["id"]] = {"input":telemetry["_citation_replay"], "result":telemetry["_citation_result"]}
+                def size(entry):
+                    return len(entry["input"]["raw_answer"])+sum(len(source.passage)+sum(len(segment.text) for segment in source.segments) for source in entry["input"]["sources"])
+                while self.citation_runs and (len(self.citation_runs)>8 or sum(size(entry) for entry in self.citation_runs.values())>8_000_000):
+                    self.citation_runs.popitem(last=False)
             self.history[-1] = {**self.history[-1], "content": text}
             row = {**self.rows[-1], "html": html}
             if terminal or (phase == "finalizing" and data.get("sources_ready")):
@@ -4168,6 +4521,7 @@ class Session:
     def close(self):
         with self.lock:
             self.closed = True
+            self._citation_cancel.set()
             if self.active_telemetry:
                 self.active_telemetry["_cancel"].set()
         for worker in (self.worker, self.viewer_worker):
