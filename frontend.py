@@ -4,7 +4,13 @@ from pathlib import Path
 # JavaScript açıklamaları ilgili kodun yanındadır: D26–D34, D37, D39–D41, D44–D54.
 # CSS tasarımı korundu; animasyon/GPU etkisi gerçek tarayıcı profilinde ayrıca ölçülmelidir.
 ASSETS = {
-'base.css': """/* Widget kutu modeli artık uygulamaya aittir. */
+'base.css': """
+/* [C04] Karar metinleri her iki modda aynı motor sonucundan gelir. */
+.ai-citation-report{margin-top:14px;padding:12px 14px;border:1px solid var(--apple-border);border-radius:14px;font-size:13px}
+.ai-citation-report summary{cursor:pointer;font-weight:600}.ai-citation-report li{margin:12px 0}.ai-citation-report li p{margin-bottom:3px}.ai-citation-report small{color:var(--apple-secondary,#667)}
+.ai-citation-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.ai-citation-actions button,#apple-citation-audit button{padding:8px 12px;border:1px solid var(--apple-border);border-radius:9px}
+.ai-inline-citation[data-support-state=located]{color:#9a6500}#apple-citation-audit{font-size:12px;overflow:auto;padding:12px 0}#apple-citation-audit table{border-collapse:collapse;min-width:520px}#apple-citation-audit td,#apple-citation-audit th{padding:8px;border-bottom:1px solid var(--apple-border);text-align:left;vertical-align:top}#apple-citation-audit pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:300px;overflow:auto}#apple-citation-audit details{margin:10px 0}#apple-citation-audit textarea{font-family:monospace;font-size:12px}
+/* Widget kutu modeli artık uygulamaya aittir. */
 *{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:var(--material-canvas,#fafbfc);color:var(--apple-text,#1d1d1f)}button,input,textarea,select{font:inherit;color:inherit}button{cursor:pointer;border:0;background:transparent}button:disabled{cursor:default}textarea{width:100%;resize:none;border:1px solid var(--apple-border);border-radius:16px;padding:12px;background:var(--apple-surface)}.row{display:flex;gap:16px;min-width:0}.column{display:flex;flex-direction:column;gap:16px;min-width:0}.block{min-width:0;position:relative}.research-app{display:flex;flex-direction:column;gap:24px}p{margin:0 0 1em}p:last-child{margin-bottom:0}.message-row{display:flex;flex-direction:column;align-items:stretch;padding:14px 0}.message{min-width:0}.bot-row .message-content{line-height:1.7}.message-content ul,.message-content ol{padding-left:24px}.message-content table{border-collapse:collapse;width:100%;margin:12px 0}.message-content th,.message-content td{padding:10px 12px;border:1px solid var(--apple-border);text-align:left}.message-content pre{overflow:auto;padding:14px;background:rgba(125,135,150,.08);border-radius:12px}.message-content code{font-family:ui-monospace,monospace;font-size:.9em}.message-content :not(pre)>code{background:rgba(125,135,150,.08);padding:2px 4px;border-radius:4px}.message-content a{color:var(--apple-blue)}.upload-drop{height:100%;width:100%;display:flex;gap:16px;flex-direction:column;align-items:center;justify-content:center;position:relative;cursor:pointer}.upload-drop input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%;height:100%}.upload-icon{font-size:36px;color:#0071e3}.bubble-wrap{height:100%;overflow:auto;min-height:0;padding:14px 20px;overscroll-behavior:contain}.placeholder-content{align-items:center}.placeholder{display:flex;align-items:center;justify-content:center}.message-image{max-width:min(320px,100%);max-height:240px;object-fit:contain;border-radius:16px;margin-bottom:8px}
 """,
 'bridge.js': """/* Resmî Streamlit component protokolü. Tek sunucu; komutlar ACK ile yalnızca bir kez işlenir.
@@ -203,6 +209,7 @@ $('#apple-reset-confirm').addEventListener('click',async()=>{
  try{await command('reset_pdf');$('[data-apple-action="close-settings"]').click();}catch(e){error(e.message);}
 });
 $('#native-clear').addEventListener('click',()=>command('clear').catch(e=>{ui()?.cancelReset();error(e.message);}));
+addEventListener('apple-citation-reverify',event=>command('citation_reverify',event.detail).catch(e=>error(e.message)));
 addEventListener('apple-pdf-request',event=>command('page',{request:event.detail}).catch(e=>error(e.message)));
 $('#apple-pdf-view-submit').addEventListener('click',()=>command('page',{request:$('#apple-pdf-view-request textarea').value}).catch(e=>error(e.message)));
 $('#apple-photo-clear').addEventListener('click',()=>command('photo_clear').catch(e=>error(e.message)));
@@ -6266,7 +6273,7 @@ button.gonder-butonu {
                 if(!hasAnswerSources(data))return;
                 let key=answerSignatures.get(data);
                 if(key===undefined){key=JSON.stringify([data.id,data.phase,data.sources_ready,data.sources,data.sentence_citations,data.source_kind,
-                    data.pdf_name,data.web_used,data.web_calls,data.document?.id,data.citation_diagnostics]);answerSignatures.set(data,key);}
+                    data.pdf_name,data.web_used,data.web_calls,data.document?.id,data.citation_diagnostics,data.citation_report?.decision_id,data.citation_status]);answerSignatures.set(data,key);}
                 if(ui.answers.has(index) && answerSourceKeys.get(index)===key)return;
                 answerSourceKeys.set(index,key);ui.answers.set(index,data);
                 const row=$(`#apple-chat .bot-row[data-assistant-index="${index}"]`);
@@ -6625,7 +6632,7 @@ button.gonder-butonu {
                 const range=citationRange(block,start,end);
                 if(range) CSS.highlights.set('ai-citation-sentence',new Highlight(range));
             };
-            const citationSourceKey = source => source.kind==='pdf' ? `pdf:${source.parent_id}` : `web:${safeUrl(source.url) || ''}`;
+            const citationSourceKey = source => source.kind==='pdf' ? (source.source_id || `pdf:${source.document_id || ''}:${source.parent_id}`) : `web:${safeUrl(source.url) || ''}`;
             // [D28] Aynı cümle ayırıcıyı yeniden kullan; her atıf için tekrar oluşturma.
             const sentenceSegmenter = typeof Intl.Segmenter==='function' ? new Intl.Segmenter(undefined,{granularity:'sentence'}) : null;
             const citationSentences = text => {
@@ -6643,16 +6650,17 @@ button.gonder-butonu {
                 const map=[];
                 let lastWasSpace=false;
                 for(let i=0;i<input.length;) {
-                    const hyphenBreak=input[i]==='-' ? input.slice(i).match(/^-\\s*\\r?\\n\\s*(?=[\\p{L}])/u) : null;
-                    if(hyphenBreak && value && /[\\p{L}]/u.test(value.slice(-1))) {
+                    const hyphenBreak=['-','‐'].includes(input[i]) ? input.slice(i).match(/^[-‐]\\s*\\r?\\n\\s*(?=[\\p{L}])/u) : null;
+                    if(hyphenBreak && value && /[\\p{L}][\\p{M}]*$/u.test(value)) {
                         i+=hyphenBreak[0].length;
                         continue;
                     }
                     const cp=input.codePointAt(i);
                     const ch=String.fromCodePoint(cp);
                     const width=ch.length;
-                    if(ch==='\\u00ad') {i+=width;continue;}
-                    const normalized=ch.normalize('NFKD').toLowerCase().replace(/i\\u0307/g,'i').replace(/ı/g,'i');
+                    if(['\\u00ad','\\u200b','\\u2060','\\ufeff'].includes(ch) || (ch==='\\u0307' && value.endsWith('i'))) {i+=width;continue;}
+                    const presented=({'‘':"'",'’':"'",'“':'\"','”':'\"','‐':'-','‑':'-'})[ch] || ch;
+                    const normalized=presented.normalize('NFKD').toLowerCase().replace(/i\\u0307/g,'i').replace(/ı/g,'i');
                     for(const out of normalized) {
                         if(/\\s/u.test(out)) {
                             if(!lastWasSpace && value.length) {
@@ -6759,6 +6767,79 @@ button.gonder-butonu {
                 focus.focus({preventScroll:true});
             };
             const sourceCoverage=new Map();
+            // [C04] Durumlar CitationEngine sonucudur; DOM kaynak sayacı kanıt kararı vermez.
+            const citationStatus = status => ({verified:'Metin/alan desteği doğrulandı',partially_supported:'Kısmen destekleniyor',located:'Alıntı bulundu · anlam eşlemesi doğrulanmadı',unsupported:'Destek bulunamadı',not_evaluated:'Değerlendirilmedi',contradicted:'Kaynakla uyuşmuyor',conflicted:'Kaynaklar çelişiyor',incomplete:'Kontrol tamamlanamadı'}[status] || status);
+            const citationReason = reason => ({deterministic_support_missing:'Anlam eşlemesi bağımsız olarak doğrulanamadı',quote_location_unresolved:'Alıntının PDF konumu belirlenemedi',fallback_location_ambiguous:'Birden fazla olası PDF konumu var',source_not_authorized:'Kaynak bu istek için yetkili değil',parent_ambiguous:'Pasaj kimliği birden fazla belgeye ait',value_or_condition_conflict:'Değer veya koşul uyuşmuyor',context_refutes_claim:'PDF bağlamı bu ifadeyi reddediyor',context_scope_missing:'Alıntının koşulu cevapta eksik',document_changed:'Kaynak belge değişti',document_unavailable:'Kaynak belge artık kullanılamıyor',scope_entity_mismatch:'Kişi veya kurum kapsamı uyuşmuyor',evidence_time_unknown:'Kaynağın geçerlilik dönemi bilinmiyor',metadata_missing:'Model kaynak kaydı üretmedi',timeout:'Doğrulama süre sınırına ulaştı',capacity_exceeded:'Doğrulama kapasitesi dolu',invalid_input:'Doğrulama girdisi işlenemedi'}[reason] || reason);
+            const downloadCitation = (data,format) => {
+                const content=format==='json' ? JSON.stringify(data.citation_report,null,2) : data.citation_markdown || data.citation_report?.answer || '';
+                const url=URL.createObjectURL(new Blob([content],{type:format==='json'?'application/json;charset=utf-8':'text/markdown;charset=utf-8'}));
+                const a=document.createElement('a');a.href=url;a.download=`kaynakli-cevap-${data.id}.${format==='json'?'json':'md'}`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+            };
+            const renderCitationReport = (row,data) => {
+                let card=$('.ai-citation-report',row);
+                if(data?.phase!=='complete' || !data.citation_report){card?.remove();return;}
+                const report=data.citation_report,key=report.decision_id || JSON.stringify(report.diagnostics);
+                if(card?.dataset.decisionId===key)return;
+                const opened=card?.open;card?.remove();card=document.createElement('details');card.className='ai-citation-report';card.dataset.decisionId=key;card.open=Boolean(opened);
+                const summary=document.createElement('summary'),counts=report.coverage_counts || {};
+                summary.textContent=data.citation_status==='incomplete' ? 'Kaynak kontrolü tamamlanamadı' : ['Kaynak değerlendirmesi',...Object.entries(counts).map(([state,n])=>`${n} ${citationStatus(state).toLocaleLowerCase('tr')}`)].join(' · ');card.append(summary);
+                const note=document.createElement('p');note.className='ai-source-note';note.textContent=data.citation_status==='incomplete' ? citationReason(data.citation_diagnostics?.reason) : 'Alıntının PDF’de bulunması ve ifadenin desteklenmesi ayrı kontrollerdir. Destek bulunamaması, ifadenin yanlış olduğunu kanıtlamaz.';card.append(note);
+                const list=document.createElement('ol');
+                for(const unit of report.coverage || []){
+                    const li=document.createElement('li'),text=document.createElement('p'),state=document.createElement('small');text.textContent=unit.text;state.textContent=citationStatus(unit.status);li.dataset.supportState=unit.status;li.append(text,state);
+                    const reasons=[...new Set((report.claims || []).filter(claim=>(unit.claim_ids || []).includes(claim.claim_id)).flatMap(claim=>claim.reasons || []))];
+                    if(reasons.length){const explanation=document.createElement('p');explanation.className='ai-source-note';explanation.textContent=reasons.map(citationReason).join(' · ');li.append(explanation);}
+                    for(const citation of (report.citations || []).filter(c=>(unit.record_ids || []).some(id=>c.record_ids?.includes(id)))){
+                        const source=(data.sources || []).find(s=>s.source_id===citation.source_id);if(!source)continue;
+                        const button=document.createElement('button');button.type='button';button.className='ai-pdf-open-passage';button.textContent=`${source.title || 'PDF'} · Sayfa ${citation.page} · ${citation.supports || citation.answer}`;
+                        button.addEventListener('click',()=>openSources(data,button,{key:citationSourceKey(source),quote:citation.quote,location:citation}));li.append(button);
+                    }
+                    list.append(li);
+                }
+                card.append(list);
+                const dateLabel=document.createElement('label');dateLabel.textContent='Esas alınacak tarih (isteğe bağlı) ';const asOf=document.createElement('input');asOf.type='date';asOf.value=report.diagnostics?.graph_policy?.as_of || '';asOf.setAttribute('aria-label','Kaynak değerlendirme tarihi');dateLabel.append(asOf);card.append(dateLabel);
+                const dateNote=document.createElement('small');dateNote.textContent='Tarih seçildiğinde geçerlilik bilgisi olmayan kaynakların dönem desteği doğrulanamaz.';card.append(dateNote);
+                const actions=document.createElement('div');actions.className='ai-citation-actions';
+                for(const [label,action] of [['Kaynaklı Markdown indir',()=>downloadCitation(data,'md')],['Doğrulama JSON indir',()=>downloadCitation(data,'json')],['Yeniden kontrol et',()=>window.dispatchEvent(new CustomEvent('apple-citation-reverify',{detail:{request_id:data.id,as_of:asOf.value || null}}))]]){
+                    const button=document.createElement('button');button.type='button';button.textContent=label;button.addEventListener('click',action);actions.append(button);
+                }
+                card.append(actions);row.append(card);
+            };
+            const renderCitationAudit = data => {
+                const panel=$('#apple-telemetry');if(!panel)return;
+                let card=$('#apple-citation-audit',panel);if(!data?.citation_report){card?.remove();return;}
+                const report=data.citation_report,key=report.decision_id || JSON.stringify(report.diagnostics);
+                if(card?.dataset.decisionId===key)return;card?.remove();card=document.createElement('section');card.id='apple-citation-audit';card.dataset.decisionId=key;
+                const title=document.createElement('h4');title.textContent='CitationEngine denetimi';card.append(title);
+                const funnel=document.createElement('p');funnel.textContent=Object.entries(data.citation_diagnostics?.funnel || {}).map(([key,n])=>`${key}: ${n}`).join(' · ');card.append(funnel);
+                const table=document.createElement('table'),head=document.createElement('tr');
+                for(const label of ['Kayıt / kaynak','Konum','Destek','Kabul / gerekçe']){const th=document.createElement('th');th.textContent=label;head.append(th);}table.append(head);
+                for(const audit of report.audit || []){
+                    const tr=document.createElement('tr');
+                    const values=[`${audit.record_id} / ${audit.source_id}`,audit.location_verified?'PDF’de bulundu':'Doğrulanmadı',`${audit.support_verdict} · ${audit.support_basis}`,`${audit.accepted?'Kabul':'Ret'} · ${(audit.reasons || []).map(citationReason).join(', ')}`];
+                    for(const value of values){const td=document.createElement('td');td.textContent=value;tr.append(td);}table.append(tr);
+                }
+                card.append(table);
+                for(const [label,value] of [['İddialar ve gruplar',{claims:report.claims,groups:report.groups}],['Kayıtlar ve eşleştirme girdileri',report.records],['Performans, belge sürümleri ve karar politikası',data.citation_diagnostics]]){
+                    const details=document.createElement('details'),summary=document.createElement('summary'),pre=document.createElement('pre');summary.textContent=label;pre.textContent=JSON.stringify(value,null,2);details.append(summary,pre);card.append(details);
+                }
+                const controls=document.createElement('details'),summary=document.createElement('summary');summary.textContent='Kapsam ve tablo anotasyonlarıyla yeniden kontrol';controls.append(summary);
+                const description=document.createElement('p');description.textContent='Kaynak metni ve PDF değiştirilemez. Yalnız mevcut kaynakların scope/facts/tables anotasyonları ile kayıt anotasyonları girilir. Alanlar ve koordinatlar motor tarafından yeniden kontrol edilir.';controls.append(description);
+                const input=document.createElement('textarea');input.rows=6;input.setAttribute('aria-label','Kaynak ve iddia anotasyonları JSON');input.value=JSON.stringify({sources:{},annotations:{}},null,2);controls.append(input);
+                const date=document.createElement('input');date.type='date';date.setAttribute('aria-label','Esas alınacak tarih');controls.append(date);
+                const apply=document.createElement('button');apply.type='button';apply.textContent='Anotasyonları doğrula ve yeniden kontrol et';
+                const error=document.createElement('p');error.setAttribute('role','status');
+                apply.addEventListener('click',()=>{try{const annotations=JSON.parse(input.value);window.dispatchEvent(new CustomEvent('apple-citation-reverify',{detail:{request_id:data.id,annotations,as_of:date.value || null}}));error.textContent='Yeniden kontrol istendi.';}catch(e){error.textContent='Geçerli JSON girin: '+e.message;}});
+                controls.append(apply,error);card.append(controls);panel.append(card);
+            };
+
+            const citationDiagnosticText = report => {
+                if(!report)return '';
+                const reasons={parent_not_cited:'kullanılmayan parent',answer_anchor_missing:'cevap metni eşleşmedi',answer_anchor_ambiguous:'cevapta tekrar eden ifade',table_row_not_unique:'tablo satırı belirsiz',table_identity_mismatch:'tablo kimliği uyuşmadı',field_value_mismatch:'alan/değer uyuşmadı',quote_location_unresolved:'alıntı konumu belirsiz',value_or_condition_conflict:'değer/koşul uyuşmadı',subclaim_value_conflict:'alt iddia uyuşmadı',document_unavailable:'belge kullanılamıyor',document_changed:'belge değişti'};
+                const fallbackNames={no_evidence:'Alan/metin kanıtı bulunamadı',ambiguous_location:'Birden fazla kanıt konumu',location_unresolved:'PDF konumu doğrulanamadı'};
+                const fallback=Object.entries(report.fallback_rejected || {}).filter(([,count])=>count>0).map(([reason,count])=>`${fallbackNames[reason] || reason}: ${count}`);
+                return `Kütüphane: ${report.library_version || 'bilinmiyor'} · Atıf kaydı: ${report.received} · Bağlanan: ${report.linked}${report.exact ? ' · Doğrudan eşleşme: '+report.exact : ''}${!report.metadata_present ? ' · Model cümle kaynak kaydı döndürmedi' : ''}${Object.keys(report.rejected || {}).length ? ' · '+Object.entries(report.rejected).map(([reason,count])=>`${reasons[reason] || 'geçersiz kayıt'}: ${count}`).join(' · ') : ''}${fallback.length ? ' · '+fallback.join(' · ') : ''}`;
+            };
             const renderSourceCoverage=()=>{
                 const panel=$('#apple-telemetry');if(!panel)return;
                 let card=$('#apple-source-coverage');
@@ -6770,18 +6851,20 @@ button.gonder-butonu {
                 const data=ui.request,coverage=data?.phase==='complete' ? sourceCoverage.get(data.id) : null;
                 let diagnostic=$('.ai-citation-diagnostic',card);
                 if(!diagnostic){diagnostic=document.createElement('p');diagnostic.className='ai-citation-diagnostic ai-source-note';card.append(diagnostic);}
+                renderCitationAudit(data);
                 const report=data?.citation_diagnostics;
-                diagnostic.hidden=!(data?.phase==='complete' && report && (data.sources || []).some(source=>source.kind==='pdf' && source.role==='cited'));
-                const reasons={parent_not_cited:'kullanılmayan parent',answer_anchor_missing:'cevap metni eşleşmedi',answer_anchor_ambiguous:'cevapta tekrar eden ifade',table_row_not_unique:'tablo satırı belirsiz',table_identity_mismatch:'tablo kimliği uyuşmadı',field_value_mismatch:'alan/değer uyuşmadı',quote_location_unresolved:'alıntı konumu belirsiz',value_or_condition_conflict:'değer/koşul uyuşmadı',subclaim_value_conflict:'alt iddia uyuşmadı',document_unavailable:'belge kullanılamıyor',document_changed:'belge değişti'};
-                putText(diagnostic,report ? `Atıf kaydı: ${report.received} · Bağlanan: ${report.linked}${report.exact ? ' · Doğrudan eşleşme: '+report.exact : ''}${!report.metadata_present ? ' · Model cümle kaynak kaydı döndürmedi' : ''}${Object.keys(report.rejected || {}).length ? ' · '+Object.entries(report.rejected).map(([reason,count])=>`${reasons[reason] || 'geçersiz kayıt'}: ${count}`).join(' · ') : ''}` : '');
+                diagnostic.hidden=!(data?.phase==='complete' && report);
+                putText(diagnostic,citationDiagnosticText(report));
                 const label=coverage ? coverage.total ? `${coverage.total} cümlenin ${coverage.covered}'si kaynağa bağlı` : 'Ölçülebilecek cümle bulunamadı.' : ['complete','finalizing'].includes(data?.phase) ? 'Cümle eşleşmeleri hazırlanıyor…' : isBusyPhase(data?.phase) ? 'Yanıt tamamlanınca hesaplanır.' : data?.phase==='cancelled' || data?.phase==='error' ? 'Tamamlanmayan yanıtta kapsama hesaplanmadı.' : 'Henüz tamamlanmış yanıt yok.';
-                putText($('strong',card),label);
+                const engineCounts=data?.citation_report?.coverage_counts;
+                putText($('strong',card),engineCounts ? Object.entries(engineCounts).map(([status,n])=>`${n} ${citationStatus(status)}`).join(' · ') || 'Değerlendirilecek metin yok.' : label);
                 putData(card,'requestId',data?.id || '');putData(card,'total',coverage?.total ?? '');putData(card,'covered',coverage?.covered ?? '');
                 const meter=$('progress',card),hidden=!coverage?.total;
                 if(meter.hidden!==hidden)meter.hidden=hidden;
                 if(coverage?.total){if(meter.max!==coverage.total)meter.max=coverage.total;if(meter.value!==coverage.covered)meter.value=coverage.covered;}
             };
 
+            const isAcceptedPdfCitation = item => item?.engine==='citation-engine' ? item.accepted===true && item.location_verified===true : item?.verified===true && ['citation-v1','citation-v2'].includes(item.engine);
             const installSentenceCitations = (message,data) => {
                 if(!message || data.phase!=='complete') return;
                 const current=citationRecords.get(message);
@@ -6835,8 +6918,8 @@ button.gonder-butonu {
                     return result;
                 };
                 for(const item of semanticCitations){
-                    if(item?.verified!==true || !['citation-v1','citation-v2'].includes(item.engine))continue;
-                    const source=pdfs.find(source=>source.parent_id===item.parent_id);if(!source)continue;
+                    if(!isAcceptedPdfCitation(item))continue;
+                    const source=pdfs.find(source=>item.source_id ? source.source_id===item.source_id : source.parent_id===item.parent_id);if(!source)continue;
                     const candidates=[],globalRanges=locateAll(whole.text,item.answer || '');
                     for(const block of paragraphs){
                         const snapshot=snapshots.get(block);
@@ -6861,7 +6944,7 @@ button.gonder-butonu {
                     const chosen=Number.isInteger(item.occurrence) ? candidates.filter(candidate=>candidate.ordinal===item.occurrence) : candidates;
                     if(chosen.length!==1 || (!item.table_row && !item.occurrence && globalRanges.length!==1))continue;
                     const target=chosen[0],list=anchored.get(target.block) || [];
-                    if(!list.some(match=>match.sentence.start===target.start && match.source.parent_id===item.parent_id && match.quote===item.quote && match.location.page===item.page && match.location.supports===item.supports)){
+                    if(!list.some(match=>match.sentence.start===target.start && citationSourceKey(match.source)===citationSourceKey(source) && match.quote===item.quote && match.location.page===item.page && match.location.supports===item.supports)){
                         list.push({sentence:{start:target.start,end:target.end,text:snapshots.get(target.block).text.slice(target.start,target.end)},source,quote:String(item.quote || ''),location:item});anchored.set(target.block,list);
                     }
                 }
@@ -6886,7 +6969,9 @@ button.gonder-butonu {
                         const range=citationRange(block,sentence.start,end);
                         if(!range) continue;
                         const button=document.createElement('button');button.type='button';button.className='ai-inline-citation';button.textContent='▤';
-                        const label=`Kaynaklar · Parent ${source.parent_id}${location.page ? ' · Sayfa '+location.page : ''}`;
+                        const state=location.engine==='citation-engine' ? (location.support_verdict==='contradicts'?'Kaynakla uyuşmuyor':location.verified?'Metin/alan desteği doğrulandı':'Alıntı PDF’de bulundu · anlam eşlemesi doğrulanmadı') : 'Kaynaklar';
+                        const label=`${state} · Parent ${source.parent_id}${location.page ? ' · Sayfa '+location.page : ''}`;
+                        button.dataset.supportState=location.verified?'verified':'located';
                         button.setAttribute('aria-label',label);button.setAttribute('aria-haspopup','dialog');button.title=label;
                         button.dataset.sourceKey=citationSourceKey(source);
                         range.collapse(false);
@@ -6950,21 +7035,28 @@ button.gonder-butonu {
                 }
                 container.classList.toggle('ai-source-open',Boolean(spatialRow));
             };
-            const renderPdfPage=async({page=1,parent=null,quote='',context='',autoPage=false,section=null,spans=null}={})=>{
+            const renderPdfPage=async({page=1,parent=null,quote='',context='',autoPage=false,section=null,spans=null,locationId=null}={})=>{
                 if(!pdfView || !sourceSheet?.open)return;
                 const view=pdfView,revision=++pdfRevision,viewer=$('.ai-pdf-viewer',sourceSheet);
+                if(parent?.document_id && parent.document_id!==view.document.id){
+                    const selected=(view.data.documents || []).find(document=>document.id===parent.document_id);
+                    if(!selected){putText($('.ai-pdf-status',viewer),'Bu kaynağın PDF tanımı artık kullanılamıyor.');return;}
+                    view.document=selected;
+                    putText($('.ai-pdf-viewer-head strong',viewer),selected.name);
+                    $('.ai-document-map',viewer)?.remove();mountDocumentNavigator(viewer,{...view.data,document:selected});
+                }
                 const status=$('.ai-pdf-status',viewer),canvas=$('canvas',viewer),marks=$('.ai-pdf-highlights',viewer);
-                view.spans=Array.isArray(spans) ? spans : [];
+                view.spans=Array.isArray(spans) ? spans : [];view.locationId=locationId;
                 if(view.spans.length){
                     const span=view.spans.find(span=>span.page===page);
-                    parent=span ? (view.data.sources || []).find(source=>source.kind==='pdf' && source.parent_id===span.parent_id) || null : null;
+                    parent=span ? (view.data.sources || []).find(source=>source.kind==='pdf' && source.parent_id===span.parent_id && (!source.document_id || source.document_id===view.document.id)) || null : null;
                     quote=span?.quote || '';context=span?.context || '';autoPage=false;
                 }
                 view.page=page;view.parent=parent;view.quote=quote;view.context=context;view.section=section?.id || null;
                 viewer.dataset.loading='true';viewer.setAttribute('aria-busy','true');putText(status,'Sayfa yükleniyor…');
                 $('.ai-pdf-stage',viewer).hidden=true;marks.replaceChildren();
                 try {
-                    const result=await requestPdfPage({document_id:view.document.id,page,parent_id:parent?.parent_id,quote,context,auto_page:autoPage});
+                    const result=await requestPdfPage({document_id:view.document.id,page,parent_id:parent?.parent_id,quote,context,auto_page:autoPage,location_id:view.locationId});
                     if(revision!==pdfRevision || pdfView!==view || !sourceSheet.open)return;
                     const image=new Image();image.src=result.image;await image.decode();
                     if(revision!==pdfRevision || pdfView!==view || !sourceSheet.open)return;
@@ -6990,9 +7082,9 @@ button.gonder-butonu {
                 if(!view || !map)return;
                 const entries=view.document.outline || [],used=new Set();
                 for(const data of [view.data,...ui.answers.values()]){
-                    if(data?.document?.id!==view.document.id || !hasAnswerSources(data) || data.source_kind==='retrieved')continue;
+                    if(!hasAnswerSources(data) || data.source_kind==='retrieved')continue;
                     for(const source of data.sources || []){
-                        if(source.kind!=='pdf' || source.role!=='cited' || !Number.isInteger(source.parent_id))continue;
+                        if(source.kind!=='pdf' || source.role!=='cited' || (source.document_id || data.document?.id)!==view.document.id || !Number.isInteger(source.parent_id))continue;
                         for(const id of (view.document.parent_sections || {})[String(source.parent_id)] || [])used.add(id);
                     }
                 }
@@ -7033,7 +7125,7 @@ button.gonder-butonu {
             };
 
             const mountPdfViewer=(data,target)=>{
-                const pdfDocument=data.document;
+                const pdfDocument=(data.documents || []).find(doc=>doc.id===target?.location?.document_id) || data.document;
                 pdfView=null;pdfRevision++;
                 if(!pdfDocument?.id)return false;
                 if(target?.key?.startsWith('web:'))return false;
@@ -7043,9 +7135,9 @@ button.gonder-butonu {
                 viewer.innerHTML='<header class="ai-pdf-viewer-head"><div><small>PDF</small><strong></strong></div><nav aria-label="PDF sayfaları"><button type="button" class="ai-pdf-prev" aria-label="Önceki sayfa">‹</button><span class="ai-pdf-page-label"></span><button type="button" class="ai-pdf-next" aria-label="Sonraki sayfa">›</button></nav></header><p class="ai-pdf-status" role="status"></p><div class="ai-pdf-stage" hidden><canvas role="img"></canvas><div class="ai-pdf-highlights" aria-hidden="true"></div></div>';
                 $('strong',viewer).textContent=pdfDocument.name;body.prepend(viewer);
                 pdfView={document:pdfDocument,data,page:1,parent:null,quote:'',section:null};
-                mountDocumentNavigator(viewer,data);
-                $('.ai-pdf-prev',viewer).addEventListener('click',()=>renderPdfPage({page:Math.max(1,pdfView.page-1),parent:pdfView.parent,quote:pdfView.quote,context:pdfView.context,spans:pdfView.spans}));
-                $('.ai-pdf-next',viewer).addEventListener('click',()=>renderPdfPage({page:Math.min(pdfDocument.pages,pdfView.page+1),parent:pdfView.parent,quote:pdfView.quote,context:pdfView.context,spans:pdfView.spans}));
+                mountDocumentNavigator(viewer,{...data,document:pdfDocument});
+                $('.ai-pdf-prev',viewer).addEventListener('click',()=>renderPdfPage({page:Math.max(1,pdfView.page-1),parent:pdfView.parent,quote:pdfView.quote,context:pdfView.context,spans:pdfView.spans,locationId:pdfView.locationId}));
+                $('.ai-pdf-next',viewer).addEventListener('click',()=>renderPdfPage({page:Math.min(pdfView.document.pages,pdfView.page+1),parent:pdfView.parent,quote:pdfView.quote,context:pdfView.context,spans:pdfView.spans,locationId:pdfView.locationId}));
                 for(const card of $$('details[data-source-key]',body)) {
                     const source=(data.sources || []).find(item=>citationSourceKey(item)===card.dataset.sourceKey);
                     const button=document.createElement('button');button.type='button';button.className='ai-pdf-open-passage';button.textContent='PDF sayfasında göster';
@@ -7058,7 +7150,7 @@ button.gonder-butonu {
                     }
                 }
                 const source=(data.sources || []).find(item=>item.kind==='pdf' && item.role==='cited' && (target ? citationSourceKey(item)===target.key : true));
-                renderPdfPage({page:target?.location?.page || source?.pages?.[0] || 1,parent:source,quote:target?.quote || '',context:target?.location?.context || '',autoPage:Boolean(target?.quote) && !target?.location?.page,spans:target?.location?.spans});
+                renderPdfPage({page:target?.location?.page || source?.pages?.[0] || 1,parent:source,quote:target?.quote || '',context:target?.location?.context || '',autoPage:Boolean(target?.quote) && !target?.location?.page,spans:target?.location?.spans,locationId:target?.location?.location_id});
                 return true;
             };
             const finishSourcesClose=()=>{
@@ -7113,7 +7205,7 @@ button.gonder-butonu {
                 $('#ai-source-title',sourceSheet).textContent=String(data.id).startsWith('document-') ? 'Belge' : 'Kaynaklar';
                 sourceSheet.dataset.requestId=data.id;
                 const note=document.createElement('p');note.className='ai-source-note';
-                note.textContent=data.source_kind==='retrieved' ? 'Bu yanıtta kullanılan PDF pasajları bildirilmedi. Varsa doğrulanmış web kaynakları aşağıda gösterilir.' : 'Yanıtta bildirilen PDF pasajları ve API tarafından iletilen web kaynakları.';
+                note.textContent=data.phase==='finalizing' ? 'İncelenen kaynaklar · CitationEngine doğrulaması sürüyor. Bu pasajların cevabı desteklediği henüz doğrulanmadı.' : data.source_kind==='retrieved' ? 'Bu yanıtta kullanılan PDF pasajları bildirilmedi. Varsa doğrulanmış web kaynakları aşağıda gösterilir.' : 'CitationEngine tarafından konumu doğrulanan PDF alıntıları ve API tarafından iletilen gerçek web bağlantıları. Anlam desteği her alıntıda ayrıca belirtilir.';
                 body.append(note);
                 for (const source of data.sources || []) {
                     if (source.kind==='web') {
@@ -7121,7 +7213,7 @@ button.gonder-butonu {
                         const link=document.createElement('a');link.className='ai-source-card ai-source-web';link.dataset.sourceKey=citationSourceKey(source);link.href=url;link.target='_blank';link.rel='noopener noreferrer';
                         link.append(document.createTextNode(source.title || source.domain));
                         const small=document.createElement('small');small.textContent=`Web · ${source.domain || new URL(url).hostname} ↗`;link.append(small);body.append(link);
-                    } else if (source.kind==='pdf' && source.role==='cited' && data.source_kind!=='retrieved') {
+                    } else if (source.kind==='pdf' && (data.phase==='finalizing' || (source.role==='cited' && data.source_kind!=='retrieved'))) {
                         const card=document.createElement('details');card.className='ai-source-card';card.dataset.sourceKey=citationSourceKey(source);
                         const summary=document.createElement('summary');summary.textContent=source.title;
                         const small=document.createElement('small');small.textContent=source.pages?.length ? `Sayfa ${source.pages.join(', ')} · Pasaj ${source.parent_id}` : `Pasaj ${source.parent_id} · Sayfa bilgisi yok`;summary.append(small);card.append(summary);
@@ -7132,7 +7224,13 @@ button.gonder-butonu {
                             const caption=document.createElement('small');caption.textContent=segment.page ? `Sayfa ${segment.page}` : 'İlgili pasaj';
                             const paragraph=document.createElement('p');paragraph.textContent=segment.text || '';section.append(caption,paragraph);passage.append(section);
                         }
-                        card.append(passage);body.append(card);
+                        card.append(passage);
+                        for(const citation of data.sentence_citations || []){
+                            if(citation.source_id!==source.source_id)continue;
+                            const block=document.createElement('blockquote');block.textContent=citation.quote;
+                            const label=document.createElement('small');label.textContent=(citation.support_verdict==='contradicts'?'Kaynakla uyuşmuyor':citation.verified?'Metin/alan desteği doğrulandı':'Alıntı bulundu · anlam eşlemesi doğrulanmadı')+' · '+(citation.supports || citation.answer);card.append(label,block);
+                        }
+                        body.append(card);
                     }
                 }
                 if (usedWebSearch(data) && !(data.sources || []).some(s=>s.kind==='web')) {
@@ -7155,9 +7253,9 @@ button.gonder-butonu {
                 const parents=new Map();
                 const webSources=(data.sources || []).filter(source=>source.kind==='web' && safeUrl(source.url));
                 for(const source of data.sources || []) {
-                    if(source.kind!=='pdf' || source.role!=='cited' || data.source_kind==='retrieved' || !Number.isInteger(source.parent_id)) continue;
-                    if(!parents.has(source.parent_id)) parents.set(source.parent_id,new Set());
-                    for(const page of source.pages || []) if(Number.isInteger(page) && page>0) parents.get(source.parent_id).add(page);
+                    if(source.kind!=='pdf' || !Number.isInteger(source.parent_id) || (data.phase!=='finalizing' && (source.role!=='cited' || data.source_kind==='retrieved'))) continue;
+                    if(!parents.has(citationSourceKey(source))) parents.set(citationSourceKey(source),new Set());
+                    for(const page of source.pages || []) if(Number.isInteger(page) && page>0) parents.get(citationSourceKey(source)).add(page);
                 }
                 const web=usedWebSearch(data);
                 if(!parents.size && !web && !webSources.length) return null;
@@ -7170,11 +7268,11 @@ button.gonder-butonu {
                     }
                     return ranges.join(', ');
                 };
-                const prefix=['▤ Kaynaklar'];
+                const prefix=[data.phase==='finalizing' ? '▤ İncelenen kaynaklar · Doğrulama sürüyor' : '▤ Kaynaklar'];
                 if(web) prefix.push('Web araması kullanıldı');
                 else if(webSources.length) prefix.push(`${webSources.length} web kaynağı`);
                 const separator=parents.size>1 || web || webSources.length ? ' — ' : ' · ';
-                const details=[...parents].map(([id,pages])=>`Parent ${id}${pages.size ? `${separator}Sayfa ${pageRanges(pages)}` : ''}`);
+                const details=[...parents].map(([id,pages])=>{const source=(data.sources || []).find(source=>citationSourceKey(source)===id);return `${source?.title || 'PDF'} · Parent ${source?.parent_id ?? id}${pages.size ? `${separator}Sayfa ${pageRanges(pages)}` : ''}`;});
                 const full=[...prefix,...details].join(' · ');
                 const limit=window.matchMedia('(max-width:900px)').matches ? 70 : 115;
                 const compact=parents.size>2 || (parents.size>0 && full.length>limit);
@@ -7214,6 +7312,7 @@ button.gonder-butonu {
                     const message=$('[data-testid="bot"]',row);
                     if(row._sourcesData===data && row._sourcesHtml===row._html)return;
                     row._sourcesData=data;row._sourcesHtml=row._html;
+                    renderCitationReport(row,data);
                     const summary=data ? sourceSummary(data) : null;
                     const footers=$$('.ai-sources-footer',row);
                     const existing=footers.shift();
