@@ -11,7 +11,7 @@ except ModuleNotFoundError as exc:
         raise
     raise RuntimeError("Citation kütüphanesi kurulu değil. Aynı Python ortamında python kur_citations.py çalıştırın.") from exc
 CITATION_LIBRARY_VERSION = _citation_package.__version__
-if CITATION_LIBRARY_VERSION != "0.5.1":
+if CITATION_LIBRARY_VERSION != "0.5.2":
     raise RuntimeError(
         f"Citation sürümü uyuşmuyor: beklenen 0.5.1, yüklenen {CITATION_LIBRARY_VERSION}. "
         "Aynı Python ortamında python kur_citations.py çalıştırıp Streamlit'i yeniden başlatın. "
