@@ -6768,8 +6768,8 @@ button.gonder-butonu {
             };
             const sourceCoverage=new Map();
             // [C04] Durumlar CitationEngine sonucudur; DOM kaynak sayacı kanıt kararı vermez.
-            const citationStatus = status => ({verified:'Metin/alan desteği doğrulandı',partially_supported:'Kısmen destekleniyor',located:'Alıntı bulundu · anlam eşlemesi doğrulanmadı',unsupported:'Destek bulunamadı',not_evaluated:'Değerlendirilmedi',contradicted:'Kaynakla uyuşmuyor',conflicted:'Kaynaklar çelişiyor',incomplete:'Kontrol tamamlanamadı'}[status] || status);
-            const citationReason = reason => ({deterministic_support_missing:'Anlam eşlemesi bağımsız olarak doğrulanamadı',quote_location_unresolved:'Alıntının PDF konumu belirlenemedi',fallback_location_ambiguous:'Birden fazla olası PDF konumu var',source_not_authorized:'Kaynak bu istek için yetkili değil',parent_ambiguous:'Pasaj kimliği birden fazla belgeye ait',value_or_condition_conflict:'Değer veya koşul uyuşmuyor',context_refutes_claim:'PDF bağlamı bu ifadeyi reddediyor',context_scope_missing:'Alıntının koşulu cevapta eksik',document_changed:'Kaynak belge değişti',document_unavailable:'Kaynak belge artık kullanılamıyor',scope_entity_mismatch:'Kişi veya kurum kapsamı uyuşmuyor',evidence_time_unknown:'Kaynağın geçerlilik dönemi bilinmiyor',metadata_missing:'Model kaynak kaydı üretmedi',timeout:'Doğrulama süre sınırına ulaştı',capacity_exceeded:'Doğrulama kapasitesi dolu',invalid_input:'Doğrulama girdisi işlenemedi'}[reason] || reason);
+            const citationStatus = status => ({verified:'Metin/alan desteği doğrulandı',partially_supported:'Kısmen destekleniyor',located:'Kaynak adayı bulundu · anlam desteği doğrulanmadı',unsupported:'Destek bulunamadı',not_evaluated:'Değerlendirilmedi',not_applicable:'Başlık / yapısal metin',contradicted:'Kaynakla uyuşmuyor',conflicted:'Kaynaklar çelişiyor',incomplete:'Kontrol tamamlanamadı'}[status] || status);
+            const citationReason = reason => ({inherited_context_unverified:'Liste öğesi bulundu; giriş cümlesindeki ilişki doğrulanmadı',deterministic_support_missing:'Alıntı bulundu; cümlenin tamamının desteklendiği doğrulanamadı',quote_not_in_parent:'Önerilen alıntı kaynak pasajında bulunamadı',evidence_missing:'Bu ifade için uygun kanıt kaydı yok',citation_record_missing:'Bu ifade için kaynak adayı bulunamadı',candidate_budget_exhausted:'Kaynak aramasının işlem sınırına ulaşıldı',source_pool_budget_exhausted:'Belge aramasının kapsam sınırına ulaşıldı',local_retrieval_failed:'Yerel kaynak araması tamamlanamadı',no_authorized_sources:'Kontrol edilecek yetkili kaynak yok',structural_heading:'Kaynak gerektirmeyen başlık veya liste girişi',quote_location_unresolved:'Alıntının PDF konumu belirlenemedi',fallback_location_ambiguous:'Birden fazla olası PDF konumu var',source_not_authorized:'Kaynak bu istek için yetkili değil',parent_ambiguous:'Pasaj kimliği birden fazla belgeye ait',condition_support_missing:'Alıntıda bu koşulun desteği belirlenemedi',value_or_condition_conflict:'Değer veya koşul uyuşmuyor',context_refutes_claim:'PDF bağlamı bu ifadeyi reddediyor',context_scope_missing:'Alıntının koşulu cevapta eksik',document_changed:'Kaynak belge değişti',document_unavailable:'Kaynak belge artık kullanılamıyor',scope_entity_mismatch:'Kişi veya kurum kapsamı uyuşmuyor',evidence_time_unknown:'Kaynağın geçerlilik dönemi bilinmiyor',metadata_missing:'Model kaynak kaydı üretmedi',timeout:'Doğrulama süre sınırına ulaştı',capacity_exceeded:'Doğrulama kapasitesi dolu',invalid_input:'Doğrulama girdisi işlenemedi'}[reason] || reason);
             const downloadCitation = (data,format) => {
                 const content=format==='json' ? JSON.stringify(data.citation_report,null,2) : data.citation_markdown || data.citation_report?.answer || '';
                 const url=URL.createObjectURL(new Blob([content],{type:format==='json'?'application/json;charset=utf-8':'text/markdown;charset=utf-8'}));
@@ -6787,7 +6787,7 @@ button.gonder-butonu {
                 const list=document.createElement('ol');
                 for(const unit of report.coverage || []){
                     const li=document.createElement('li'),text=document.createElement('p'),state=document.createElement('small');text.textContent=unit.text;state.textContent=citationStatus(unit.status);li.dataset.supportState=unit.status;li.append(text,state);
-                    const reasons=[...new Set((report.claims || []).filter(claim=>(unit.claim_ids || []).includes(claim.claim_id)).flatMap(claim=>claim.reasons || []))];
+                    const reasons=[...new Set([unit.reason,...(report.claims || []).filter(claim=>(unit.claim_ids || []).includes(claim.claim_id)).flatMap(claim=>claim.reasons || [])].filter(Boolean))];
                     if(reasons.length){const explanation=document.createElement('p');explanation.className='ai-source-note';explanation.textContent=reasons.map(citationReason).join(' · ');li.append(explanation);}
                     for(const citation of (report.citations || []).filter(c=>(unit.record_ids || []).some(id=>c.record_ids?.includes(id)))){
                         const source=(data.sources || []).find(s=>s.source_id===citation.source_id);if(!source)continue;
@@ -6865,6 +6865,11 @@ button.gonder-butonu {
             };
 
             const isAcceptedPdfCitation = item => item?.engine==='citation-engine' ? item.accepted===true && item.location_verified===true : item?.verified===true && ['citation-v1','citation-v2'].includes(item.engine);
+            // [C061] Sunucu, cevapla AYNI CommonMark renderer'ıyla görünür metni üretir.
+            // Bu alanlar yalnız UI needle'ıdır: quote/PDF konumu ve kanıt kararı değişmez.
+            // Alanı olmayan eski düz-metin kayıtları desteklenir; ham Markdown sessizce strip edilmez.
+            const citationAnswerText = item => typeof item.answer_text==='string' ? item.answer_text : String(item.answer || '');
+            const citationTableText = item => Array.isArray(item.table_row_text) ? item.table_row_text : item.table_row;
             const installSentenceCitations = (message,data) => {
                 if(!message || data.phase!=='complete') return;
                 const current=citationRecords.get(message);
@@ -6872,7 +6877,8 @@ button.gonder-butonu {
                 clearSentenceCitations(message);
                 normalizationCache=new Map();normalizationChars=0;
                 try {
-                const record={data,abort:new AbortController(),cleanup:[],controls:[],units:[],hoverTargets:[]};
+                const record={data,abort:new AbortController(),cleanup:[],controls:[],units:[],hoverTargets:[],anchorDiagnostics:{eligible:0,anchored:0,missing_source:0,text_not_found:0,boundary_mismatch:0,ambiguous:0,projection_missing:0}};
+                const anchorDiagnostics=record.anchorDiagnostics;
                 const signal=record.abort.signal;
                 const sources=(data.sources || []).filter(source=>source.kind==='web' ? Boolean(safeUrl(source.url)) : source.kind==='pdf' && source.role==='cited' && data.source_kind!=='retrieved' && Number.isInteger(source.parent_id));
                 const bind=(control,block,start,end,source,quote='',location=null)=>{
@@ -6884,7 +6890,7 @@ button.gonder-butonu {
                         const row=location?.table_row ? block.closest('tr') : null;
                         if(row)highlightCitation(control,row,0,citationText(row).text.length);
                         else {
-                            const part=location?.supports ? locateCitationQuote(citationText(block).text.slice(start,end),location.supports) : null;
+                            const part=location?.supports ? locateCitationQuote(citationText(block).text.slice(start,end),location.supports_text ?? location.supports) : null;
                             highlightCitation(control,block,part ? start+part.start : start,part ? start+part.end : end);
                         }
                     };
@@ -6919,19 +6925,23 @@ button.gonder-butonu {
                 };
                 for(const item of semanticCitations){
                     if(!isAcceptedPdfCitation(item))continue;
-                    const source=pdfs.find(source=>item.source_id ? source.source_id===item.source_id : source.parent_id===item.parent_id);if(!source)continue;
-                    const candidates=[],globalRanges=locateAll(whole.text,item.answer || '');
+                    anchorDiagnostics.eligible++;
+                    if(typeof item.answer_text!=='string')anchorDiagnostics.projection_missing++;
+                    const source=pdfs.find(source=>item.source_id ? source.source_id===item.source_id : source.parent_id===item.parent_id);
+                    if(!source){anchorDiagnostics.missing_source++;continue;}
+                    const answerText=citationAnswerText(item),tableText=citationTableText(item);
+                    const candidates=[],globalRanges=locateAll(whole.text,answerText);
                     for(const block of paragraphs){
                         const snapshot=snapshots.get(block);
                         if(item.table_row){
                             const cells=block.closest('tr')?.querySelectorAll('td');
                             if(block.tagName!=='TD' || !cells || cells[cells.length-1]!==block || cells.length!==item.table_row.length)continue;
-                            if(![...cells].every((cell,index)=>normalizedCitation(citationText(cell).text)===normalizedCitation(item.table_row[index])))continue;
-                            if(normalizedCitation(snapshot.text)!==normalizedCitation(item.answer))continue;
+                            if(!Array.isArray(tableText) || tableText.length!==cells.length || ![...cells].every((cell,index)=>normalizedCitation(citationText(cell).text)===normalizedCitation(tableText[index])))continue;
+                            if(normalizedCitation(snapshot.text)!==normalizedCitation(answerText))continue;
                             candidates.push({block,start:0,end:snapshot.text.trimEnd().length,ordinal:1});continue;
                         }
                         const sentences=citationSentences(snapshot.text);
-                        for(const range of locateAll(snapshot.text,item.answer || '')){
+                        for(const range of locateAll(snapshot.text,answerText)){
                             const begins=sentences.some(sentence=>sentence.start<=range.start && !snapshot.text.slice(sentence.start,range.start).trim());
                             const ends=sentences.some(sentence=>range.end<=sentence.end && /^[\\s.!?…'"”’]*$/u.test(snapshot.text.slice(range.end,sentence.end)));
                             if(!begins || !ends)continue;
@@ -6942,7 +6952,11 @@ button.gonder-butonu {
                         }
                     }
                     const chosen=Number.isInteger(item.occurrence) ? candidates.filter(candidate=>candidate.ordinal===item.occurrence) : candidates;
-                    if(chosen.length!==1 || (!item.table_row && !item.occurrence && globalRanges.length!==1))continue;
+                    if(chosen.length!==1 || (!item.table_row && !item.occurrence && globalRanges.length!==1)){
+                        const reason=!globalRanges.length ? 'text_not_found' : !candidates.length ? 'boundary_mismatch' : 'ambiguous';
+                        anchorDiagnostics[reason]++;continue;
+                    }
+                    anchorDiagnostics.anchored++;
                     const target=chosen[0],list=anchored.get(target.block) || [];
                     if(!list.some(match=>match.sentence.start===target.start && citationSourceKey(match.source)===citationSourceKey(source) && match.quote===item.quote && match.location.page===item.page && match.location.supports===item.supports)){
                         list.push({sentence:{start:target.start,end:target.end,text:snapshots.get(target.block).text.slice(target.start,target.end)},source,quote:String(item.quote || ''),location:item});anchored.set(target.block,list);
@@ -6992,6 +7006,8 @@ button.gonder-butonu {
                 installCitationHover(record);
                 record.text=citationText(message).text;
                 citationRecords.set(message,record);
+                // Son ankraj özeti metin/alıntı içermez; hata artık gözlenebilir.
+                if(window.researchDiagnostics)window.researchDiagnostics.citationAnchors={requestId:data.id,...anchorDiagnostics};
                 sourceCoverage.set(data.id,{total:record.units.length,covered:record.units.filter(unit=>unit.sources.size>0).length});
                 } finally {normalizationCache=null;normalizationChars=0;}
             };
