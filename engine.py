@@ -11,11 +11,15 @@ except ModuleNotFoundError as exc:
         raise
     raise RuntimeError("Citation kütüphanesi kurulu değil. Aynı Python ortamında python kur_citations.py çalıştırın.") from exc
 CITATION_LIBRARY_VERSION = _citation_package.__version__
-if CITATION_LIBRARY_VERSION != "0.6.1":
+if CITATION_LIBRARY_VERSION != "0.6.2":
     raise RuntimeError(
-        f"Citation sürümü uyuşmuyor: beklenen 0.5.1, yüklenen {CITATION_LIBRARY_VERSION}. "
+        f"Citation sürümü uyuşmuyor: beklenen 0.6.2, yüklenen {CITATION_LIBRARY_VERSION}. "
         "Aynı Python ortamında python kur_citations.py çalıştırıp Streamlit'i yeniden başlatın. "
         f"Yüklenen dosya: {_citation_package.__file__}")
+
+import frontend as _citation_frontend
+if getattr(_citation_frontend, "CITATION_UI_SCHEMA_VERSION", None) != 2:
+    raise RuntimeError("Citation arayüzü sürümü uyuşmuyor. engine.py ve frontend.py dosyalarını aynı paketten birlikte güncelleyin.")
 
 import os
 # Native hesaplama havuzları Streamlit ve ağ işçileri için CPU payı bırakır.
@@ -2153,8 +2157,11 @@ def citation_finalize(answer, sources, telemetry, raw_answer, prepared=None):
         result = verifier.verify_answer(raw_answer or answer, sources=authorized,
             cancel=telemetry.get("_cancel"), timeout=timeout, preparation=prepared,
             as_of=telemetry.get("citation_as_of"), annotations=telemetry.get("_citation_annotations"))
-        payload = result.to_dict()
+        result.diagnostics.update(citation_extra_e5=False, additional_paid_api_calls=0)
         accepted = {row["source_id"] for row in result.citations}
+        payload = result.to_dict()
+        display_citations, projection = citation_presentations(result.citations, result.answer)
+        payload["citations"] = display_citations
         for row in sources:
             if row.get("kind") != "pdf":
                 continue
@@ -2171,7 +2178,8 @@ def citation_finalize(answer, sources, telemetry, raw_answer, prepared=None):
         telemetry["citation_diagnostics"] = result.diagnostics
         telemetry["citation_status"] = "complete"
         telemetry["citation_markdown"] = result.to_markdown()
-        return result.citations
+        telemetry["citation_projection"] = projection
+        return display_citations
     except (VerificationTimeout, CapacityExceeded, InvalidInput) as exc:
         # Bir doğrulama hatası cevabı silmez ve "iddia yanlış" sonucuna çevrilmez.
         reason = ("timeout" if isinstance(exc, VerificationTimeout) else
@@ -2206,6 +2214,9 @@ from pathlib import Path
 import bleach
 import numpy as np
 from markdown_it import MarkdownIt
+from markdown_it.parser_inline import ParserInline
+from markdown_it.rules_inline.state_inline import StateInline
+from html.parser import HTMLParser
 from PIL import Image
 from contextlib import nullcontext
 import importlib.util
@@ -2826,14 +2837,243 @@ TAGS = set(bleach.sanitizer.ALLOWED_TAGS) | {
 }
 
 
-def render_markdown(text):
+def markdown_renderer():
     if not hasattr(_MARKDOWN_LOCAL, "renderer"):
         _MARKDOWN_LOCAL.renderer = MarkdownIt("commonmark", {"html": False, "breaks": True}).enable("table")
+    return _MARKDOWN_LOCAL.renderer
+
+
+def render_markdown(text):
     return bleach.clean(
-        _MARKDOWN_LOCAL.renderer.render(str(text)), tags=TAGS,
+        markdown_renderer().render(str(text)), tags=TAGS,
         attributes={"a": ["href", "title"], "code": ["class"], "th": ["align"], "td": ["align"]},
         protocols=["http", "https", "mailto"], strip=True,
     )
+
+
+class CitationInlineState(StateInline):
+    """Keep source positions while CommonMark parses inline text."""
+    @property
+    def pending(self):
+        return getattr(self, '_pending', '')
+
+    @pending.setter
+    def pending(self, value):
+        old = getattr(self, '_pending', '')
+        positions = getattr(self, '_pending_positions', [])
+        if value.startswith(old):
+            positions += [(self.pos+i, self.pos+i+1) for i in range(len(value)-len(old))]
+        else:
+            positions = positions[:len(value)]
+        self._pending, self._pending_positions = value, positions
+
+    def pushPending(self):
+        positions = self._pending_positions[:]
+        token = super().pushPending()
+        token.meta['source_positions'] = positions
+        return token
+
+
+class CitationInlineParser(ParserInline):
+    def tokenize(self, state):
+        rules = self.ruler.getRules('')
+        while state.pos < state.posMax:
+            matched = False
+            if state.level < state.md.options['maxNesting']:
+                for rule in rules:
+                    start, count = state.pos, len(state.tokens)
+                    if not rule(state, False):
+                        continue
+                    for token in state.tokens[count:]:
+                        if 'source_positions' in token.meta:
+                            continue
+                        if token.type == 'code_inline':
+                            left = start + len(token.markup)
+                            raw = state.src[left:state.pos-len(token.markup)].replace('\n',' ')
+                            if raw.startswith(' ') and raw.endswith(' ') and raw.strip():
+                                left += 1
+                            token.meta['source_positions'] = [(left+i,left+i+1) for i in range(len(token.content))]
+                        elif token.type in ('softbreak', 'hardbreak'):
+                            point = state.src.find('\n', start, state.pos)
+                            token.meta['source_positions'] = [(point,point+1)]
+                        elif token.content:
+                            point = state.src.find(token.content, start, state.pos)
+                            token.meta['source_positions'] = ([(point+i,point+i+1) for i in range(len(token.content))]
+                                if point >= 0 else [(start,state.pos)] * len(token.content))
+                    matched = True
+                    break
+            if not matched:
+                state.pending += state.src[state.pos]
+                state.pos += 1
+        if state.pending:
+            state.pushPending()
+
+    def parse(self, src, md, env, tokens):
+        state = CitationInlineState(src, md, env, tokens)
+        self.tokenize(state)
+        # Text joining discards token positions; it has no visible-text effect.
+        for rule in self.ruler2.getRules(''):
+            if rule.__name__ != 'fragments_join':
+                rule(state)
+        return state.tokens
+
+
+class CitationPresentationText(HTMLParser):
+    def __init__(self, mappings=None):
+        super().__init__(convert_charrefs=True)
+        self.parts, self.positions = [], []
+        self.mappings, self.active, self.map_offset = mappings or {}, None, 0
+        self.excluded = 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in {'pre','script','style','button'}:
+            self.excluded += 1
+        marker = dict(attrs).get('data-citation-map')
+        if marker is not None:
+            self.active, self.map_offset = self.mappings[int(marker)], 0
+
+    def handle_endtag(self, tag):
+        if tag in {'pre','script','style','button'}:
+            self.excluded = max(0, self.excluded-1)
+        if tag == 'span':
+            self.active = None
+
+    def handle_data(self, data):
+        if self.excluded:
+            return
+        self.parts.append(data)
+        self.positions.extend(self.active[self.map_offset:self.map_offset+len(data)] if self.active is not None else [None]*len(data))
+        self.map_offset += len(data)
+
+
+def citation_dom_projection(answer):
+    """Map full-context CommonMark text back to Python source offsets."""
+    raw, source, source_positions = str(answer or ''), [], []
+    cursor = 0
+    while cursor < len(raw):
+        char = raw[cursor]
+        end = cursor+2 if raw[cursor:cursor+2] == '\r\n' else cursor+1
+        source.append('\n' if char == '\r' else '\ufffd' if char == '\0' else char)
+        source_positions.append((cursor,end))
+        cursor = end
+    source = ''.join(source)
+    renderer = MarkdownIt('commonmark', {'html':False,'breaks':True}).enable('table')
+    inline = CitationInlineParser()
+    inline.ruler, inline.ruler2 = renderer.inline.ruler, renderer.inline.ruler2
+    renderer.inline = inline
+    renderer.core.ruler.disable('text_join')
+    tokens = renderer.parse(source)
+    lines, line_offsets, offset, cursors = source.split('\n'), [], 0, {}
+    for line in lines:
+        line_offsets.append(offset)
+        offset += len(line)+1
+    mappings = {}
+    for token in tokens:
+        if token.type != 'inline' or not token.map:
+            continue
+        local = []
+        content_lines = token.content.split('\n')
+        for number, content in enumerate(content_lines, token.map[0]):
+            line = lines[number]
+            # Table parsing unescapes pipes before the inline parser sees them.
+            view, positions, index = [], [], 0
+            escaped = content not in line[cursors.get(number, 0):]
+            while index < len(line):
+                if escaped and line[index:index+2] == '\\|':
+                    index += 1
+                view.append(line[index]); positions.append(line_offsets[number]+index)
+                index += 1
+            lower = next((i for i,p in enumerate(positions) if p-line_offsets[number]>=cursors.get(number,0)),len(view))
+            start = ''.join(view).find(content, lower)
+            if start < 0:
+                raise ValueError('citation_inline_source_unmapped')
+            local += positions[start:start+len(content)]
+            if content:
+                cursors[number] = positions[start+len(content)-1]-line_offsets[number]+1
+            if number+1 < token.map[0]+len(content_lines):
+                local.append(line_offsets[number]+len(line))
+        for child in token.children or []:
+            spans = child.meta.get('source_positions', [])
+            if child.type == 'text_special':
+                child.type = 'text'
+            if child.type not in ('text','code_inline','softbreak','hardbreak'):
+                continue
+            # Emphasis post-processing can turn delimiter tokens into empty text.
+            spans = spans[:len(child.content)] if child.type == 'text' else spans
+            mapped = []
+            for start,end in spans:
+                if not 0 <= start < end <= len(local):
+                    raise ValueError('citation_inline_offset_unmapped')
+                mapped.append((source_positions[local[start]][0],source_positions[local[end-1]][1]))
+            child.meta['citation_map'] = len(mappings)
+            mappings[len(mappings)] = mapped
+    for name in ('text','code_inline','softbreak','hardbreak'):
+        original = renderer.renderer.rules[name]
+        def marked(tokens, index, options, env, original=original):
+            html = original(tokens,index,options,env)
+            marker = tokens[index].meta.get('citation_map')
+            return f'<span data-citation-map="{marker}">{html}</span>' if marker is not None else html
+        renderer.renderer.rules[name] = marked
+    parser = CitationPresentationText(mappings)
+    parser.feed(renderer.renderer.render(tokens,renderer.options,{})); parser.close()
+    text = ''.join(parser.parts)
+    mapped = [p for p in parser.positions if p is not None]
+    if (len(text) != len(parser.positions) or any(a[0]>b[0] or a[1]>b[1] for a,b in zip(mapped,mapped[1:]))):
+        raise ValueError('citation_render_projection_mismatch')
+    # The frontend compares this text with the actual sanitized DOM before using offsets.
+    offsets = [0]
+    for char in text:
+        offsets.append(offsets[-1]+(2 if ord(char)>0xffff else 1))
+    return text, parser.positions, offsets
+
+
+def citation_presentations(citations, answer):
+    """UI ranges only; PDF evidence and decisions are copied unchanged."""
+    if not citations:
+        return [], None
+    from bisect import bisect_left, bisect_right
+    try:
+        text, positions, offsets = citation_dom_projection(answer)
+    except ValueError as exc:
+        return [dict(row,presentation_version=2,answer_range=None) for row in citations], dict(version=2,error=str(exc))
+    mapped = [(p[0],p[1],i) for i,p in enumerate(positions) if p is not None]
+    starts, ends = [p[0] for p in mapped], [p[1] for p in mapped]
+    # Old saved records lack offsets. Resolve them with the same library anchor
+    # contract before mapping; never count DOM substrings as engine occurrences.
+    missing = [row for row in citations if not row.get('answer_span')]
+    spans = {}
+    if missing:
+        from evidence_citations import prepare_claims, CitationRecord
+        for row in missing:
+            try:
+                plan = prepare_claims(answer,[CitationRecord(source_id=row.get('source_id') or 'legacy',
+                    answer=row.get('answer',''),quote=row.get('quote') or 'legacy',
+                    occurrence=row.get('occurrence'),table_row=row.get('table_row'),record_id='ui')])
+                spans[id(row)] = (plan.claims[0].start,plan.claims[0].end)
+            except InvalidInput:
+                pass
+    def dom_range(span):
+        if (not isinstance(span,(list,tuple)) or len(span)!=2 or
+                not all(type(p) is int for p in span) or not 0<=span[0]<span[1]<=len(answer)):
+            return None
+        left, right = bisect_left(starts,span[0]), bisect_right(ends,span[1])
+        if left >= right:
+            return None
+        start,end = mapped[left][2],mapped[right-1][2]+1
+        return dict(start=offsets[start],end=offsets[end],text=text[start:end])
+    result = []
+    for citation in citations:
+        row = dict(citation)
+        target = dom_range(row.get('answer_span') or spans.get(id(citation)))
+        row.update(presentation_version=2, answer_range=target)
+        if target:
+            row['answer_text'] = target['text']
+        if row.get('supports_span'):
+            part = dom_range(row['supports_span'])
+            if part:
+                row['supports_text'] = part['text']
+        result.append(row)
+    return result, dict(version=2,text=text)
 
 
 # [D46] Akışta CommonMark bağlamı (tablo, liste, sonradan gelen link tanımı)
@@ -2875,8 +3115,13 @@ class StreamingMarkdown:
 
 
 def public_runtime(telemetry):
-    # OPTİMİZASYON: büyük PDF tanımı lease boyunca değişmez. Onu JSON'a çevirip
-    # tekrar okumak/kopyalamak yerine paylaş; değişebilen sayaç ve kaynakları ayır.
+    report = telemetry.get("citation_report") or {}
+    if (telemetry.get("sentence_citations") and report.get("answer") is not None
+            and "citation_projection" not in telemetry):
+        rows, projection = citation_presentations(telemetry["sentence_citations"], report["answer"])
+        telemetry["sentence_citations"] = rows
+        telemetry["citation_projection"] = projection
+        telemetry["citation_report"] = dict(report, citations=rows)
     return {key: value if key == "document" else copy.deepcopy(value)
             for key, value in telemetry.items() if not key.startswith("_")}
 
@@ -3858,6 +4103,15 @@ class Session:
             memo = {id(descriptor): {"$document_ref": descriptor["id"]}} if isinstance(descriptor, dict) and descriptor.get("id") else {}
             return copy.deepcopy(payload, memo)
         with self.lock:
+            for index,row in enumerate(self.rows):
+                previous = row.get("telemetry") or {}
+                if (previous.get("sentence_citations") and (previous.get("citation_report") or {}).get("answer") is not None
+                        and "citation_projection" not in previous):
+                    data = public_runtime(dict(previous))
+                    self.rows[index] = dict(row,telemetry=data)
+                    if self.runtime.get("id") == data.get("id"):
+                        self.runtime = data
+                    self.touch()
             revision = f"{self.revision}:{shared['kb_revision']}"
             if incremental and self._snapshot_sent is not None and self._snapshot_sent["revision"] == revision:
                 return {"delta": True, "base_revision": revision, "revision": revision, "ack": self.ack}
@@ -4101,7 +4355,10 @@ class Session:
                 result = citation_engine().verify_answer(original["raw_answer"], sources=sources,
                     annotations=annotations, as_of=as_of, cancel=cancel,
                     timeout=max(1,min(120,float(os.getenv("CITATION_TIMEOUT_SECONDS","30")))))
+                result.diagnostics.update(citation_extra_e5=False, additional_paid_api_calls=0)
                 payload = result.to_dict()
+                display_citations, projection = citation_presentations(result.citations, result.answer)
+                payload["citations"] = display_citations
                 payload["sources"] = [{key:row.get(key) for key in ("id","title","document_id","parent_id")}
                                       for row in payload["sources"]]
                 accepted = {row["source_id"] for row in result.citations}
@@ -4114,7 +4371,12 @@ class Session:
                             continue
                         mapped = [dict(source,role="cited" if source.get("source_id") in accepted else "retrieved")
                                   if source.get("kind")=="pdf" else source for source in previous.get("sources",[])]
-                        data = dict(previous, sentence_citations=result.citations, sources=mapped,
+                        mapped_ids = {source.get("source_id") for source in mapped}
+                        for source in sources:
+                            if source.id in accepted and source.id not in mapped_ids:
+                                mapped.append(dict(source.legacy(), source_id=source.id,
+                                    document_id=source.document_id, role="cited"))
+                        data = dict(previous, sentence_citations=display_citations, citation_projection=projection, sources=mapped,
                             citation_report=payload, citation_diagnostics=result.diagnostics,
                             citation_status="complete", citation_markdown=result.to_markdown())
                         self.rows[index] = dict(row,telemetry=data)
