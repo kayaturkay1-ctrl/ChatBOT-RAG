@@ -3,6 +3,7 @@ import hashlib,os,tempfile
 from pathlib import Path
 # JavaScript açıklamaları ilgili kodun yanındadır: D26–D34, D37, D39–D41, D44–D54.
 # CSS tasarımı korundu; animasyon/GPU etkisi gerçek tarayıcı profilinde ayrıca ölçülmelidir.
+CITATION_UI_SCHEMA_VERSION = 2
 ASSETS = {
 'base.css': """
 /* [C04] Karar metinleri her iki modda aynı motor sonucundan gelir. */
@@ -6272,7 +6273,7 @@ button.gonder-butonu {
                 }
                 if(!hasAnswerSources(data))return;
                 let key=answerSignatures.get(data);
-                if(key===undefined){key=JSON.stringify([data.id,data.phase,data.sources_ready,data.sources,data.sentence_citations,data.source_kind,
+                if(key===undefined){key=JSON.stringify([data.id,data.phase,data.sources_ready,data.sources,data.sentence_citations,data.citation_projection,data.source_kind,
                     data.pdf_name,data.web_used,data.web_calls,data.document?.id,data.citation_diagnostics,data.citation_report?.decision_id,data.citation_status]);answerSignatures.set(data,key);}
                 if(ui.answers.has(index) && answerSourceKeys.get(index)===key)return;
                 answerSourceKeys.set(index,key);ui.answers.set(index,data);
@@ -6854,7 +6855,7 @@ button.gonder-butonu {
                 renderCitationAudit(data);
                 const report=data?.citation_diagnostics;
                 diagnostic.hidden=!(data?.phase==='complete' && report);
-                putText(diagnostic,citationDiagnosticText(report));
+                putText(diagnostic,citationDiagnosticText(report)+(coverage?.anchors ? ' · UI ('+data.id+'): '+Object.entries(coverage.anchors).filter(([,n])=>n).map(([key,n])=>key+': '+n).join(' · ') : ''));
                 const label=coverage ? coverage.total ? `${coverage.total} cümlenin ${coverage.covered}'si kaynağa bağlı` : 'Ölçülebilecek cümle bulunamadı.' : ['complete','finalizing'].includes(data?.phase) ? 'Cümle eşleşmeleri hazırlanıyor…' : isBusyPhase(data?.phase) ? 'Yanıt tamamlanınca hesaplanır.' : data?.phase==='cancelled' || data?.phase==='error' ? 'Tamamlanmayan yanıtta kapsama hesaplanmadı.' : 'Henüz tamamlanmış yanıt yok.';
                 const engineCounts=data?.citation_report?.coverage_counts;
                 putText($('strong',card),engineCounts ? Object.entries(engineCounts).map(([status,n])=>`${n} ${citationStatus(status)}`).join(' · ') || 'Değerlendirilecek metin yok.' : label);
@@ -6865,11 +6866,6 @@ button.gonder-butonu {
             };
 
             const isAcceptedPdfCitation = item => item?.engine==='citation-engine' ? item.accepted===true && item.location_verified===true : item?.verified===true && ['citation-v1','citation-v2'].includes(item.engine);
-            // [C061] Sunucu, cevapla AYNI CommonMark renderer'ıyla görünür metni üretir.
-            // Bu alanlar yalnız UI needle'ıdır: quote/PDF konumu ve kanıt kararı değişmez.
-            // Alanı olmayan eski düz-metin kayıtları desteklenir; ham Markdown sessizce strip edilmez.
-            const citationAnswerText = item => typeof item.answer_text==='string' ? item.answer_text : String(item.answer || '');
-            const citationTableText = item => Array.isArray(item.table_row_text) ? item.table_row_text : item.table_row;
             const installSentenceCitations = (message,data) => {
                 if(!message || data.phase!=='complete') return;
                 const current=citationRecords.get(message);
@@ -6877,14 +6873,15 @@ button.gonder-butonu {
                 clearSentenceCitations(message);
                 normalizationCache=new Map();normalizationChars=0;
                 try {
-                const record={data,abort:new AbortController(),cleanup:[],controls:[],units:[],hoverTargets:[],anchorDiagnostics:{eligible:0,anchored:0,missing_source:0,text_not_found:0,boundary_mismatch:0,ambiguous:0,projection_missing:0}};
+                const record={data,abort:new AbortController(),cleanup:[],controls:[],units:[],hoverTargets:[],anchorDiagnostics:{received:(data.sentence_citations || []).length,eligible:0,anchored:0,created:0,deduplicated:0,missing_source:0,projection_missing:0,projection_mismatch:0,range_missing:0,range_invalid:0,dom_range_missing:0}};
                 const anchorDiagnostics=record.anchorDiagnostics;
                 const signal=record.abort.signal;
                 const sources=(data.sources || []).filter(source=>source.kind==='web' ? Boolean(safeUrl(source.url)) : source.kind==='pdf' && source.role==='cited' && data.source_kind!=='retrieved' && Number.isInteger(source.parent_id));
                 const bind=(control,block,start,end,source,quote='',location=null)=>{
+                    const base=globalNodes.get(citationText(block).nodes[0]?.node)?.start || 0;
                     for(const unit of record.units){
                         const sameRow=location?.table_row && unit.block.closest('tr')===block.closest('tr');
-                        if(sameRow || (unit.block===block && unit.start<end && unit.end>start))unit.sources.add(citationSourceKey(source));
+                        if(sameRow || (unit.globalStart<base+end && unit.globalEnd>base+start))unit.sources.add(citationSourceKey(source));
                     }
                     const showHighlight=()=>{
                         const row=location?.table_row ? block.closest('tr') : null;
@@ -6908,64 +6905,49 @@ button.gonder-butonu {
                     record.controls.push(control);
                     if(control.classList.contains('ai-inline-citation'))record.hoverTargets.push({control,block,start,end,row:location?.table_row ? block.closest('tr') : null});
                 };
+                // PDF ranges come from the engine's source offsets and full Markdown context.
+                // Sentence segmentation below is only for web links and display counts.
                 const paragraphs=$$('p,li,td,blockquote',message).filter(block=>!block.closest('pre,code') && !block.querySelector('p,li,td,blockquote'));
-                const pdfs=sources.filter(source=>source.kind==='pdf');
-                const semanticCitations=Array.isArray(data.sentence_citations) ? data.sentence_citations : [];
-                const snapshots=new Map(paragraphs.map(block=>[block,citationText(block)])),whole=citationText(message),anchored=new Map();
-                const locateAll=(text,needle)=>{
-                    const hay=normalizedCitationMap(text),key=normalizedCitation(needle),result=[];
-                    if(!key)return result;
-                    let offset=0;
-                    while((offset=hay.value.indexOf(key,offset))>=0){
-                        const first=hay.map[offset],last=hay.map[offset+key.length-1];
-                        if(first && last)result.push({start:first.start,end:last.end});
-                        offset+=Math.max(1,key.length);
-                    }
-                    return result;
-                };
-                for(const item of semanticCitations){
+                const pdfs=new Map(sources.filter(source=>source.kind==='pdf').map(source=>[source.source_id,source]));
+                const whole=citationText(message),globalNodes=new Map(whole.nodes.map(node=>[node.node,node]));
+                const snapshots=new Map(),anchored=new Map(),projection=data.citation_projection;
+                const snapshotFor=block=>{if(!snapshots.has(block))snapshots.set(block,citationText(block));return snapshots.get(block);};
+                for(const item of data.sentence_citations || []){
                     if(!isAcceptedPdfCitation(item))continue;
                     anchorDiagnostics.eligible++;
-                    if(typeof item.answer_text!=='string')anchorDiagnostics.projection_missing++;
-                    const source=pdfs.find(source=>item.source_id ? source.source_id===item.source_id : source.parent_id===item.parent_id);
+                    const source=pdfs.get(item.source_id);
                     if(!source){anchorDiagnostics.missing_source++;continue;}
-                    const answerText=citationAnswerText(item),tableText=citationTableText(item);
-                    const candidates=[],globalRanges=locateAll(whole.text,answerText);
-                    for(const block of paragraphs){
-                        const snapshot=snapshots.get(block);
-                        if(item.table_row){
-                            const cells=block.closest('tr')?.querySelectorAll('td');
-                            if(block.tagName!=='TD' || !cells || cells[cells.length-1]!==block || cells.length!==item.table_row.length)continue;
-                            if(!Array.isArray(tableText) || tableText.length!==cells.length || ![...cells].every((cell,index)=>normalizedCitation(citationText(cell).text)===normalizedCitation(tableText[index])))continue;
-                            if(normalizedCitation(snapshot.text)!==normalizedCitation(answerText))continue;
-                            candidates.push({block,start:0,end:snapshot.text.trimEnd().length,ordinal:1});continue;
-                        }
-                        const sentences=citationSentences(snapshot.text);
-                        for(const range of locateAll(snapshot.text,answerText)){
-                            const begins=sentences.some(sentence=>sentence.start<=range.start && !snapshot.text.slice(sentence.start,range.start).trim());
-                            const ends=sentences.some(sentence=>range.end<=sentence.end && /^[\\s.!?…'"”’]*$/u.test(snapshot.text.slice(range.end,sentence.end)));
-                            if(!begins || !ends)continue;
-                            const node=snapshot.nodes.find(node=>node.end>range.start),globalNode=node && whole.nodes.find(item=>item.node===node.node);
-                            const start=globalNode ? globalNode.start+range.start-node.start : -1;
-                            const ordinal=globalRanges.findIndex(item=>item.start===start)+1;
-                            candidates.push({block,...range,ordinal});
-                        }
-                    }
-                    const chosen=Number.isInteger(item.occurrence) ? candidates.filter(candidate=>candidate.ordinal===item.occurrence) : candidates;
-                    if(chosen.length!==1 || (!item.table_row && !item.occurrence && globalRanges.length!==1)){
-                        const reason=!globalRanges.length ? 'text_not_found' : !candidates.length ? 'boundary_mismatch' : 'ambiguous';
-                        anchorDiagnostics[reason]++;continue;
-                    }
+                    if(projection?.version!==2 || item.presentation_version!==2){anchorDiagnostics.projection_missing++;continue;}
+                    if(projection.error || projection.text!==whole.text){anchorDiagnostics.projection_mismatch++;continue;}
+                    const target=item.answer_range;
+                    if(!target){anchorDiagnostics.range_missing++;continue;}
+                    if(!Number.isInteger(target.start) || !Number.isInteger(target.end) || target.start<0 || target.end<=target.start || target.end>whole.text.length || whole.text.slice(target.start,target.end)!==target.text){anchorDiagnostics.range_invalid++;continue;}
+                    const first=whole.nodes.find(node=>node.end>target.start),last=[...whole.nodes].reverse().find(node=>node.start<target.end);
+                    if(!first || !last){anchorDiagnostics.dom_range_missing++;continue;}
+                    const selector='p,li,td,th,blockquote,h1,h2,h3,h4,h5,h6';
+                    let block=first.node.parentElement.closest(selector);
+                    while(block && !block.contains(last.node))block=block.parentElement?.closest(selector);
+                    if(!block || !message.contains(block))block=message;
+                    const snapshot=snapshotFor(block),base=globalNodes.get(snapshot.nodes[0]?.node)?.start;
+                    if(base===undefined){anchorDiagnostics.dom_range_missing++;continue;}
+                    const start=target.start-base,end=target.end-base,list=anchored.get(block) || [];
                     anchorDiagnostics.anchored++;
-                    const target=chosen[0],list=anchored.get(target.block) || [];
-                    if(!list.some(match=>match.sentence.start===target.start && citationSourceKey(match.source)===citationSourceKey(source) && match.quote===item.quote && match.location.page===item.page && match.location.supports===item.supports)){
-                        list.push({sentence:{start:target.start,end:target.end,text:snapshots.get(target.block).text.slice(target.start,target.end)},source,quote:String(item.quote || ''),location:item});anchored.set(target.block,list);
+                    if(list.some(match=>match.sentence.start===start && match.sentence.end===end && citationSourceKey(match.source)===citationSourceKey(source) && match.quote===item.quote && match.location.page===item.page && match.location.supports===item.supports)){
+                        anchorDiagnostics.deduplicated++;continue;
                     }
+                    list.push({sentence:{start,end,text:target.text},source,quote:String(item.quote || ''),location:item});
+                    anchored.set(block,list);
                 }
-                for(const block of paragraphs) {
+                for(const block of new Set([...paragraphs,...anchored.keys()])) {
                     const snapshot=citationText(block),sentences=citationSentences(snapshot.text);
-                    record.units.push(...sentences.filter(sentence=>/[\\p{L}\\p{N}]/u.test(sentence.text)).map(sentence=>({block,start:sentence.start,end:sentence.end,sources:new Set()})));
+                    const base=globalNodes.get(snapshot.nodes[0]?.node)?.start || 0;
+                    for(const sentence of sentences){
+                        const globalStart=base+sentence.start,globalEnd=base+sentence.end;
+                        if(/[\\p{L}\\p{N}]/u.test(sentence.text) && !record.units.some(unit=>unit.globalStart<globalEnd && unit.globalEnd>globalStart))
+                            record.units.push({block,start:sentence.start,end:sentence.end,globalStart,globalEnd,sources:new Set()});
+                    }
                     for(const link of $$('a[href]',block)) {
+                        if(record.controls.includes(link))continue;
                         const source=sources.find(source=>source.kind==='web' && safeUrl(source.url)===safeUrl(link.href));
                         if(!source) continue;
                         const item=snapshot.nodes.find(item=>link.contains(item.node));
@@ -6981,7 +6963,7 @@ button.gonder-butonu {
                     for(const {sentence,source,quote,location} of matches.reverse()) {
                         const end=sentence.end-(sentence.text.match(/\\s*$/u)?.[0].length || 0);
                         const range=citationRange(block,sentence.start,end);
-                        if(!range) continue;
+                        if(!range){anchorDiagnostics.dom_range_missing++;continue;}
                         const button=document.createElement('button');button.type='button';button.className='ai-inline-citation';button.textContent='▤';
                         const state=location.engine==='citation-engine' ? (location.support_verdict==='contradicts'?'Kaynakla uyuşmuyor':location.verified?'Metin/alan desteği doğrulandı':'Alıntı PDF’de bulundu · anlam eşlemesi doğrulanmadı') : 'Kaynaklar';
                         const label=`${state} · Parent ${source.parent_id}${location.page ? ' · Sayfa '+location.page : ''}`;
@@ -7001,14 +6983,25 @@ button.gonder-butonu {
                         button.style.setProperty('--citation-slot',String(slot));
                         anchor.append(button);range.insertNode(anchor);
                         record.cleanup.push(()=>anchor.remove());bind(button,block,sentence.start,end,source,quote,location);
+                        anchorDiagnostics.created++;
                     }
                 }
                 installCitationHover(record);
                 record.text=citationText(message).text;
                 citationRecords.set(message,record);
                 // Son ankraj özeti metin/alıntı içermez; hata artık gözlenebilir.
-                if(window.researchDiagnostics)window.researchDiagnostics.citationAnchors={requestId:data.id,...anchorDiagnostics};
-                sourceCoverage.set(data.id,{total:record.units.length,covered:record.units.filter(unit=>unit.sources.size>0).length});
+                if(window.researchDiagnostics){
+                    const all=window.researchDiagnostics.citationAnchors ||= {};
+                    all[data.id]={...anchorDiagnostics};
+                    if(Object.keys(all).length>64)delete all[Object.keys(all)[0]];
+                }
+                const panel=message.closest('.bot-row')?.querySelector('.ai-citation-report');
+                if(panel){
+                    let note=panel.querySelector('[data-citation-anchors]');
+                    if(!note){note=document.createElement('p');note.className='ai-source-note';note.dataset.citationAnchors='';panel.append(note);}
+                    note.textContent=`Kaynak simgeleri: ${anchorDiagnostics.eligible} uygun kayıt, ${anchorDiagnostics.created} simge. `+Object.entries(anchorDiagnostics).filter(([key,n])=>n && !['received','eligible','anchored','created'].includes(key)).map(([key,n])=>`${key}: ${n}`).join(' · ');
+                }
+                sourceCoverage.set(data.id,{total:record.units.length,covered:record.units.filter(unit=>unit.sources.size>0).length,anchors:anchorDiagnostics});
                 } finally {normalizationCache=null;normalizationChars=0;}
             };
 
