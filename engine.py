@@ -11,9 +11,9 @@ except ModuleNotFoundError as exc:
         raise
     raise RuntimeError("Citation kütüphanesi kurulu değil. Aynı Python ortamında python kur_citations.py çalıştırın.") from exc
 CITATION_LIBRARY_VERSION = _citation_package.__version__
-if CITATION_LIBRARY_VERSION != "0.6.2":
+if CITATION_LIBRARY_VERSION != "0.6.3":
     raise RuntimeError(
-        f"Citation sürümü uyuşmuyor: beklenen 0.6.2, yüklenen {CITATION_LIBRARY_VERSION}. "
+        f"Citation sürümü uyuşmuyor: beklenen 0.6.3, yüklenen {CITATION_LIBRARY_VERSION}. "
         "Aynı Python ortamında python kur_citations.py çalıştırıp Streamlit'i yeniden başlatın. "
         f"Yüklenen dosya: {_citation_package.__file__}")
 
@@ -984,8 +984,8 @@ sınırlıdır; üçüncü kişilerin özel bilgilerini dış kaynaklardan bulma
 
 BAĞLAM içindeki her PDF parçasının başında [PARENT_ID: X] etiketi vardır.
 
-Nihai cevabında PDF/BAĞLAM'dan gerçekten bilgi kullandıysan cevabın
-EN SON SATIRINA yalnızca gerçekten kullandığın parent ID'leri şu formatta yaz:
+Nihai cevabında PDF/BAĞLAM'dan gerçekten bilgi kullandıysan görünür cevabın
+ardından yalnızca gerçekten kullandığın parent ID'leri şu formatta yaz:
 [[PDF_PARENTS:12,18,27]]
 
 PDF/BAĞLAM nihai cevabına hiçbir bilgi katkısı sağlamadıysa:
@@ -995,6 +995,8 @@ Yalnızca BAĞLAM içinde gerçekten bulunan ve cevabında gerçekten kullandı�
 parent ID'leri yaz. Kullanmadığın parentları yazma.
 
 Bu işaret yalnızca Python uygulamasının kaynak tespiti içindir.
+Ardından ayrı kaynak yönergesindeki PDF_CITATIONS JSON kaydını ekle;
+yanıtın son bölümü bu JSON kaydıdır. Parent listesi, alıntı kaydının yerine geçmez.
 Kullanıcıya PDF/Web kaynak notunu kendin yazma; Python bunu otomatik ekleyecektir.
 """
 
@@ -1165,6 +1167,7 @@ KULLANICI SORUSU:
                 if bitis_nedeni != "stop":
                     neden = "Çıktı sınırına ulaşıldı; yanıt tamamlanamadı." if bitis_nedeni == "length" else "Yanıt akışı tamamlanmadan kesildi."
                     raise RuntimeAkisHatasi("incomplete", neden)
+                telemetri["citation_transport"] = {"stream_chars":len(cevap_metni), "finish_reason":bitis_nedeni}
                 if not cevap_metni.strip():
                     raise RuntimeAkisHatasi("empty", "Model boş yanıt döndürdü. İsteği yeniden gönderebilirsiniz.")
                 p_token = getattr(son_usage, "prompt_tokens", 0) if son_usage else 0
@@ -1344,8 +1347,10 @@ KULLANICI SORUSU:
                 cevap_akisi.close()
                 if tamamlanan_cevap is None:
                     raise RuntimeAkisHatasi("interrupted", "Bağlantı, yanıtın tamamlandığı doğrulanmadan kapandı. İsteği yeniden gönderebilirsiniz.")
-                if not ham_cevap_metni.strip():
-                    ham_cevap_metni = getattr(tamamlanan_cevap, "output_text", "") or "" 
+                # Tamamlanmış yanıtta bulunan kaynak son eki, akış deltalarında
+                # eksik kalmışsa aynı cevabın doğrulanmış devamından alınır.
+                ham_cevap_metni, telemetri["citation_transport"] = citation_complete_raw(ham_cevap_metni, tamamlanan_cevap)
+                telemetri["_partial_raw"] = ham_cevap_metni
                 if not kaynak_notunu_duzelt(ham_cevap_metni, False, gorulen_parent_idler, kaynak_pdf_adi).strip():
                     raise RuntimeAkisHatasi("empty", "Model boş yanıt döndürdü. İsteği yeniden gönderebilirsiniz.")
 
@@ -2107,6 +2112,7 @@ from evidence_citations import (CitationEngine, SharedPDFExecutor, Source, Segme
 from evidence_citations.integration import (
     clean_display as kaynak_notunu_duzelt, collect_sources as runtime_kaynaklar,
     inline_instructions as citation_generation_instructions,
+    completed_answer as citation_complete_raw,
     prepare_start as citation_prepare_start, prepare_feed as citation_prepare_feed,
     prepare_stop as citation_prepare_stop, prepare_context as citation_prepare_context,
     check_cancel as _citation_check_cancel, pdf_index as citation_pdf_index,
@@ -2157,7 +2163,8 @@ def citation_finalize(answer, sources, telemetry, raw_answer, prepared=None):
         result = verifier.verify_answer(raw_answer or answer, sources=authorized,
             cancel=telemetry.get("_cancel"), timeout=timeout, preparation=prepared,
             as_of=telemetry.get("citation_as_of"), annotations=telemetry.get("_citation_annotations"))
-        result.diagnostics.update(citation_extra_e5=False, additional_paid_api_calls=0)
+        result.diagnostics.update(citation_extra_e5=False, additional_paid_api_calls=0,
+                                  transport=dict(telemetry.get('citation_transport') or {}))
         accepted = {row["source_id"] for row in result.citations}
         payload = result.to_dict()
         display_citations, projection = citation_presentations(result.citations, result.answer)
@@ -2170,7 +2177,8 @@ def citation_finalize(answer, sources, telemetry, raw_answer, prepared=None):
                        role="cited" if source.id in accepted else "retrieved")
         # Ham model kaydı ve yetkili kaynaklar yalnız sunucudaki yeniden kontrol girdisidir.
         telemetry["_citation_replay"] = {"raw_answer": raw_answer or answer,
-            "sources": authorized, "as_of": telemetry.get("citation_as_of")}
+            "sources": authorized, "as_of": telemetry.get("citation_as_of"),
+            "transport":dict(telemetry.get('citation_transport') or {})}
         telemetry["_citation_result"] = result
         payload["sources"] = [{key: row.get(key) for key in ("id", "title", "document_id", "parent_id")}
                               for row in payload["sources"]]
@@ -4355,7 +4363,8 @@ class Session:
                 result = citation_engine().verify_answer(original["raw_answer"], sources=sources,
                     annotations=annotations, as_of=as_of, cancel=cancel,
                     timeout=max(1,min(120,float(os.getenv("CITATION_TIMEOUT_SECONDS","30")))))
-                result.diagnostics.update(citation_extra_e5=False, additional_paid_api_calls=0)
+                result.diagnostics.update(citation_extra_e5=False, additional_paid_api_calls=0,
+                                          transport=dict(original.get('transport') or {}))
                 payload = result.to_dict()
                 display_citations, projection = citation_presentations(result.citations, result.answer)
                 payload["citations"] = display_citations
