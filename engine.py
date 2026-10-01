@@ -11,9 +11,9 @@ except ModuleNotFoundError as exc:
         raise
     raise RuntimeError("Citation kütüphanesi kurulu değil. Aynı Python ortamında python kur_citations.py çalıştırın.") from exc
 CITATION_LIBRARY_VERSION = _citation_package.__version__
-if CITATION_LIBRARY_VERSION != "0.6.3":
+if CITATION_LIBRARY_VERSION != "0.6.4":
     raise RuntimeError(
-        f"Citation sürümü uyuşmuyor: beklenen 0.6.3, yüklenen {CITATION_LIBRARY_VERSION}. "
+        f"Citation sürümü uyuşmuyor: beklenen 0.6.4, yüklenen {CITATION_LIBRARY_VERSION}. "
         "Aynı Python ortamında python kur_citations.py çalıştırıp Streamlit'i yeniden başlatın. "
         f"Yüklenen dosya: {_citation_package.__file__}")
 
@@ -3073,6 +3073,8 @@ def citation_presentations(citations, answer):
     for citation in citations:
         row = dict(citation)
         target = dom_range(row.get('answer_span') or spans.get(id(citation)))
+        if row.get('partial_recovery') and row.get('supports_span'):
+            target = dom_range(row['supports_span'])
         row.update(presentation_version=2, answer_range=target)
         if target:
             row['answer_text'] = target['text']
