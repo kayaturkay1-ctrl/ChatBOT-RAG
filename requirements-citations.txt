@@ -1,3 +1,3 @@
 # Mevcut requirements.txt dosyanıza -r requirements-citations.txt satırını ekleyebilirsiniz.
 # Bu dosya yalnızca ayrılan citation kütüphanesini ekler.
-./vendor/evidence_citations-0.6.5-py3-none-any.whl
+./vendor/evidence_citations-0.6.7-py3-none-any.whl
