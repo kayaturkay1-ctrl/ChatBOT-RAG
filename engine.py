@@ -11,9 +11,9 @@ except ModuleNotFoundError as exc:
         raise
     raise RuntimeError("Citation kütüphanesi kurulu değil. Aynı Python ortamında python kur_citations.py çalıştırın.") from exc
 CITATION_LIBRARY_VERSION = _citation_package.__version__
-if CITATION_LIBRARY_VERSION != "0.6.4":
+if CITATION_LIBRARY_VERSION != "0.6.5":
     raise RuntimeError(
-        f"Citation sürümü uyuşmuyor: beklenen 0.6.4, yüklenen {CITATION_LIBRARY_VERSION}. "
+        f"Citation sürümü uyuşmuyor: beklenen 0.6.5, yüklenen {CITATION_LIBRARY_VERSION}. "
         "Aynı Python ortamında python kur_citations.py çalıştırıp Streamlit'i yeniden başlatın. "
         f"Yüklenen dosya: {_citation_package.__file__}")
 
@@ -4373,6 +4373,9 @@ class Session:
                 payload["sources"] = [{key:row.get(key) for key in ("id","title","document_id","parent_id")}
                                       for row in payload["sources"]]
                 accepted = {row["source_id"] for row in result.citations}
+                # Yeniden kontrol temizleyiciyi de çalıştırır. HTML ve ikon aralıkları
+                # aynı motor cevabından gelmeli; eski ham işaretler DOM'da kalmamalı.
+                answer_html = render_markdown(result.answer)
                 with self.lock:
                     if self.closed or cancel.is_set():
                         return
@@ -4390,7 +4393,9 @@ class Session:
                         data = dict(previous, sentence_citations=display_citations, citation_projection=projection, sources=mapped,
                             citation_report=payload, citation_diagnostics=result.diagnostics,
                             citation_status="complete", citation_markdown=result.to_markdown())
-                        self.rows[index] = dict(row,telemetry=data)
+                        self.rows[index] = dict(row,telemetry=data,html=answer_html)
+                        if index < len(self.history) and self.history[index].get("role") == "assistant":
+                            self.history[index] = dict(self.history[index],content=result.answer)
                         if self.runtime.get("id")==request_id:
                             self.runtime=data
                     self.citation_runs[request_id] = {"input":dict(original,sources=sources,as_of=as_of,settings=settings),"result":result}
