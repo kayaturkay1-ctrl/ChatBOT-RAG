@@ -6772,7 +6772,19 @@ button.gonder-butonu {
             const citationStatus = status => ({verified:'Metin/alan desteği doğrulandı',partially_supported:'Kısmen destekleniyor',located:'Kaynak adayı bulundu · anlam desteği doğrulanmadı',unsupported:'Destek bulunamadı',not_evaluated:'Değerlendirilmedi',not_applicable:'Başlık / yapısal metin',contradicted:'Kaynakla uyuşmuyor',conflicted:'Kaynaklar çelişiyor',incomplete:'Kontrol tamamlanamadı'}[status] || status);
             const citationReason = reason => ({inherited_context_unverified:'Liste öğesi bulundu; giriş cümlesindeki ilişki doğrulanmadı',deterministic_support_missing:'Alıntı bulundu; cümlenin tamamının desteklendiği doğrulanamadı',quote_not_in_parent:'Önerilen alıntı kaynak pasajında bulunamadı',evidence_missing:'Bu ifade için uygun kanıt kaydı yok',citation_record_missing:'Bu ifade için kaynak adayı bulunamadı',candidate_budget_exhausted:'Kaynak aramasının işlem sınırına ulaşıldı',source_pool_budget_exhausted:'Belge aramasının kapsam sınırına ulaşıldı',local_retrieval_failed:'Yerel kaynak araması tamamlanamadı',no_authorized_sources:'Kontrol edilecek yetkili kaynak yok',structural_heading:'Kaynak gerektirmeyen başlık veya liste girişi',quote_location_unresolved:'Alıntının PDF konumu belirlenemedi',fallback_location_ambiguous:'Birden fazla olası PDF konumu var',source_not_authorized:'Kaynak bu istek için yetkili değil',parent_ambiguous:'Pasaj kimliği birden fazla belgeye ait',condition_support_missing:'Alıntıda bu koşulun desteği belirlenemedi',value_or_condition_conflict:'Değer veya koşul uyuşmuyor',context_refutes_claim:'PDF bağlamı bu ifadeyi reddediyor',context_scope_missing:'Alıntının koşulu cevapta eksik',document_changed:'Kaynak belge değişti',document_unavailable:'Kaynak belge artık kullanılamıyor',scope_entity_mismatch:'Kişi veya kurum kapsamı uyuşmuyor',evidence_time_unknown:'Kaynağın geçerlilik dönemi bilinmiyor',metadata_missing:'Yanıtta kaynak kaydı bulunamadı',metadata_invalid_or_incomplete:'Kaynak kayıt bölümü eksik veya bozuk',field_scope_mismatch:'Alıntı farklı bir alanı veya kapsamı açıklıyor',partial_record_support:'Cümlenin bazı bölümlerinde alıntı bulundu; tamamı doğrulanmadı',timeout:'Doğrulama süre sınırına ulaştı',capacity_exceeded:'Doğrulama kapasitesi dolu',invalid_input:'Doğrulama girdisi işlenemedi'}[reason] || reason);
             const downloadCitation = (data,format) => {
-                const content=format==='json' ? JSON.stringify(data.citation_report,null,2) : data.citation_markdown || data.citation_report?.answer || '';
+                // The report omits passages during normal transport. They are
+                // already in this request's source panel; retain them on export
+                // so a rejected record can be replayed with its original parent.
+                const report=data.citation_report;
+                const sources=(report?.sources || []).map(source=>{
+                    const original=(data.sources || []).find(row=>row.kind==='pdf' &&
+                        row.source_id===source.id && row.document_id===source.document_id && row.parent_id===source.parent_id);
+                    if(!original)return source;
+                    return {...source,
+                        passage:source.passage ?? original.passage,
+                        segments:source.segments ?? original.segments};
+                });
+                const content=format==='json' ? JSON.stringify({...report,sources},null,2) : data.citation_markdown || report?.answer || '';
                 const url=URL.createObjectURL(new Blob([content],{type:format==='json'?'application/json;charset=utf-8':'text/markdown;charset=utf-8'}));
                 const a=document.createElement('a');a.href=url;a.download=`kaynakli-cevap-${data.id}.${format==='json'?'json':'md'}`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
             };
