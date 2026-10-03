@@ -13,7 +13,7 @@ except ModuleNotFoundError as exc:
 CITATION_LIBRARY_VERSION = _citation_package.__version__
 if CITATION_LIBRARY_VERSION != "0.6.8":
     raise RuntimeError(
-        f"Citation sürümü uyuşmuyor: beklenen 0.6.8, yüklenen {CITATION_LIBRARY_VERSION}. "
+        f"Citation sürümü uyuşmuyor: beklenen 0.6.6, yüklenen {CITATION_LIBRARY_VERSION}. "
         "Aynı Python ortamında python kur_citations.py çalıştırıp Streamlit'i yeniden başlatın. "
         f"Yüklenen dosya: {_citation_package.__file__}")
 
@@ -56,22 +56,6 @@ def pdf_okuyucu(pdf_yolu, parent_boyutu=1000, parent_kesisim=200, child_boyutu=2
     def check_cancel():
         if cancel is not None and cancel.is_set():
             raise IngestionCancelled("PDF işlemi iptal edildi.")
-    def word_bounds(text, start, end):
-        # Sabit adımı koru; sınırdaki sözcüğü gerçek PDF metninden tamamla.
-        # Çok uzun kesintisiz diziler için ek okuma her uçta 128 karakterle sınırlı.
-        end = min(end, len(text))
-        left, right = start, end
-        if 0 < start < len(text) and not text[start].isspace():
-            while left > max(0, start-128) and not text[left-1].isspace():
-                left -= 1
-            if left and not text[left-1].isspace():
-                left = start
-        if 0 < end < len(text) and not text[end-1].isspace():
-            while right < min(len(text), end+128) and not text[right].isspace():
-                right += 1
-            if right < len(text) and not text[right].isspace():
-                right = end
-        return left, right
     check_cancel()
     print("pdf'i okumaya başladım...")
     with fitz.open(pdf_yolu) as doc:
@@ -97,13 +81,12 @@ def pdf_okuyucu(pdf_yolu, parent_boyutu=1000, parent_kesisim=200, child_boyutu=2
     parent_adim = parent_boyutu - parent_kesisim
     for i in range(0, len(tam_metin), parent_adim):
         check_cancel()
-        left, right = word_bounds(tam_metin, i, i + parent_boyutu)
-        ham_parent = tam_metin[left:right]
-        parent = ham_parent.strip()
+        parent = tam_metin[i : i + parent_boyutu].strip()
         if parent:
             # Haritaya (Hash Map) kimlikleri kaydet! 
             parent_hash_map[parent_id] = parent
-            bas = left + len(ham_parent) - len(ham_parent.lstrip())
+            ham_parent = tam_metin[i : i + parent_boyutu]
+            bas = i + len(ham_parent) - len(ham_parent.lstrip())
             bit = bas + len(parent)
             segmentler = []
             # [D05] Her parent için bütün PDF sayfalarını taramak yerine ilk kesişen sayfaya atla.
@@ -123,9 +106,7 @@ def pdf_okuyucu(pdf_yolu, parent_boyutu=1000, parent_kesisim=200, child_boyutu=2
     for p_id, p_metin in parent_hash_map.items():
         check_cancel()
         for j in range(0, len(p_metin), child_adim):
-            check_cancel()
-            left, right = word_bounds(p_metin, j, j + child_boyutu)
-            child = p_metin[left:right].strip()
+            child = p_metin[j : j + child_boyutu].strip()
             if child:
                 # 1. Normal listeye yazıyı ekle
                 child_parcalar.append(child)
@@ -2765,10 +2746,10 @@ class DocumentStore:
     başlatmalarda kalıcı olmayabileceğinden default.pdf her zaman güvenli fallback'tir.
     """
     MAX_BYTES = 160 * 1024 * 1024
-    FORMAT = "e5-parent1000-child250-v5-word-boundaries:" + hashlib.sha256(E5_MODEL_PATH.encode()).hexdigest()[:16]
+    FORMAT = "e5-parent1000-child250-v4-short-text:" + hashlib.sha256(E5_MODEL_PATH.encode()).hexdigest()[:16]
     # Aynı boyut, aynı vektör uzayı demek değildir: INT8/FP32 indeksleri karışmasın.
     if E5_BACKEND != "torch" or E5_DTYPE != "float32" or E5_REVISION:
-        FORMAT = "e5-parent1000-child250-v5-word-boundaries-config:" + hashlib.sha256(
+        FORMAT = "e5-parent1000-child250-v4-short-text-config:" + hashlib.sha256(
             json.dumps([E5_MODEL_PATH, E5_BACKEND, E5_DTYPE, E5_ONNX_FILE, E5_REVISION]).encode()).hexdigest()[:24]
 
     def __init__(self, root):
