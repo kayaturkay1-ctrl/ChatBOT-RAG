@@ -11,6 +11,18 @@ ASSETS = {
 .ai-citation-report summary{cursor:pointer;font-weight:600}.ai-citation-report li{margin:12px 0}.ai-citation-report li p{margin-bottom:3px}.ai-citation-report small{color:var(--apple-secondary,#667)}
 .ai-citation-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.ai-citation-actions button,#apple-citation-audit button{padding:8px 12px;border:1px solid var(--apple-border);border-radius:9px}
 .ai-inline-citation[data-support-state=located]{color:#9a6500}#apple-citation-audit{font-size:12px;overflow:auto;padding:12px 0}#apple-citation-audit table{border-collapse:collapse;min-width:520px}#apple-citation-audit td,#apple-citation-audit th{padding:8px;border-bottom:1px solid var(--apple-border);text-align:left;vertical-align:top}#apple-citation-audit pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:300px;overflow:auto}#apple-citation-audit details{margin:10px 0}#apple-citation-audit textarea{font-family:monospace;font-size:12px}
+
+/* [C072] Explanations appear only inside the answer's evaluation report. */
+.ai-citation-explanation{margin:10px 0;padding:10px 12px;border:1px solid var(--apple-border);border-radius:10px;min-width:0;font-size:13px;line-height:1.5}
+.ai-citation-explanation>summary{cursor:pointer;display:list-item;padding:0;font-size:13px;font-weight:600;line-height:1.5;white-space:normal}
+.ai-citation-explanation[open]>summary{margin-bottom:10px}
+.ai-citation-explanation p{margin:6px 0;overflow-wrap:anywhere}
+.ai-citation-facts{display:grid;grid-template-columns:minmax(90px,35%) minmax(0,1fr);gap:5px 12px;margin:8px 0 12px}
+.ai-citation-facts dt{font-weight:500;color:var(--apple-secondary,#667)}
+.ai-citation-facts dd{margin:0;overflow-wrap:anywhere;min-width:0}
+.ai-citation-explanation>details{margin-top:8px}
+.ai-citation-explanation>details>summary{cursor:pointer;display:list-item;font-size:12px;padding:0}
+.ai-citation-explanation pre{max-height:240px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}
 /* Widget kutu modeli artık uygulamaya aittir. */
 *{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:var(--material-canvas,#fafbfc);color:var(--apple-text,#1d1d1f)}button,input,textarea,select{font:inherit;color:inherit}button{cursor:pointer;border:0;background:transparent}button:disabled{cursor:default}textarea{width:100%;resize:none;border:1px solid var(--apple-border);border-radius:16px;padding:12px;background:var(--apple-surface)}.row{display:flex;gap:16px;min-width:0}.column{display:flex;flex-direction:column;gap:16px;min-width:0}.block{min-width:0;position:relative}.research-app{display:flex;flex-direction:column;gap:24px}p{margin:0 0 1em}p:last-child{margin-bottom:0}.message-row{display:flex;flex-direction:column;align-items:stretch;padding:14px 0}.message{min-width:0}.bot-row .message-content{line-height:1.7}.message-content ul,.message-content ol{padding-left:24px}.message-content table{border-collapse:collapse;width:100%;margin:12px 0}.message-content th,.message-content td{padding:10px 12px;border:1px solid var(--apple-border);text-align:left}.message-content pre{overflow:auto;padding:14px;background:rgba(125,135,150,.08);border-radius:12px}.message-content code{font-family:ui-monospace,monospace;font-size:.9em}.message-content :not(pre)>code{background:rgba(125,135,150,.08);padding:2px 4px;border-radius:4px}.message-content a{color:var(--apple-blue)}.upload-drop{height:100%;width:100%;display:flex;gap:16px;flex-direction:column;align-items:center;justify-content:center;position:relative;cursor:pointer}.upload-drop input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%;height:100%}.upload-icon{font-size:36px;color:#0071e3}.bubble-wrap{height:100%;overflow:auto;min-height:0;padding:14px 20px;overscroll-behavior:contain}.placeholder-content{align-items:center}.placeholder{display:flex;align-items:center;justify-content:center}.message-image{max-width:min(320px,100%);max-height:240px;object-fit:contain;border-radius:16px;margin-bottom:8px}
 """,
@@ -6771,6 +6783,93 @@ button.gonder-butonu {
             // [C04] Durumlar CitationEngine sonucudur; DOM kaynak sayacı kanıt kararı vermez.
             const citationStatus = status => ({verified:'Metin/alan desteği doğrulandı',partially_supported:'Kısmen destekleniyor',located:'Kaynak adayı bulundu · anlam desteği doğrulanmadı',unsupported:'Destek bulunamadı',not_evaluated:'Değerlendirilmedi',not_applicable:'Başlık / yapısal metin',contradicted:'Kaynakla uyuşmuyor',conflicted:'Kaynaklar çelişiyor',incomplete:'Kontrol tamamlanamadı'}[status] || status);
             const citationReason = reason => ({inherited_context_unverified:'Liste öğesi bulundu; giriş cümlesindeki ilişki doğrulanmadı',deterministic_support_missing:'Alıntı bulundu; cümlenin tamamının desteklendiği doğrulanamadı',quote_not_in_parent:'Önerilen alıntı kaynak pasajında bulunamadı',evidence_missing:'Bu ifade için uygun kanıt kaydı yok',citation_record_missing:'Bu ifade için kaynak adayı bulunamadı',candidate_budget_exhausted:'Kaynak aramasının işlem sınırına ulaşıldı',source_pool_budget_exhausted:'Belge aramasının kapsam sınırına ulaşıldı',local_retrieval_failed:'Yerel kaynak araması tamamlanamadı',no_authorized_sources:'Kontrol edilecek yetkili kaynak yok',structural_heading:'Kaynak gerektirmeyen başlık veya liste girişi',quote_location_unresolved:'Alıntının PDF konumu belirlenemedi',fallback_location_ambiguous:'Birden fazla olası PDF konumu var',source_not_authorized:'Kaynak bu istek için yetkili değil',parent_ambiguous:'Pasaj kimliği birden fazla belgeye ait',condition_support_missing:'Alıntıda bu koşulun desteği belirlenemedi',value_or_condition_conflict:'Değer veya koşul uyuşmuyor',context_refutes_claim:'PDF bağlamı bu ifadeyi reddediyor',context_scope_missing:'Alıntının koşulu cevapta eksik',document_changed:'Kaynak belge değişti',document_unavailable:'Kaynak belge artık kullanılamıyor',scope_entity_mismatch:'Kişi veya kurum kapsamı uyuşmuyor',evidence_time_unknown:'Kaynağın geçerlilik dönemi bilinmiyor',metadata_missing:'Yanıtta kaynak kaydı bulunamadı',metadata_invalid_or_incomplete:'Kaynak kayıt bölümü eksik veya bozuk',field_scope_mismatch:'Alıntı farklı bir alanı veya kapsamı açıklıyor',partial_record_support:'Cümlenin bazı bölümlerinde alıntı bulundu; tamamı doğrulanmadı',timeout:'Doğrulama süre sınırına ulaştı',capacity_exceeded:'Doğrulama kapasitesi dolu',invalid_input:'Doğrulama girdisi işlenemedi'}[reason] || reason);
+            // [C072] Existing verifier results only; rendering never starts retrieval or verification.
+            const citationExplanationCache = new WeakMap();
+            const citationExplanationIndex = report => {
+                if(!report || typeof report!=='object')return new Map();
+                if(!citationExplanationCache.has(report)){
+                    const entries=new Map();
+                    for(const audit of Array.isArray(report.audit) ? report.audit : []){
+                        if(typeof audit?.record_id==='string')entries.set(audit.record_id,audit);
+                    }
+                    citationExplanationCache.set(report,entries);
+                }
+                return citationExplanationCache.get(report);
+            };
+            const citationExplanationEntries = (citation,report) => {
+                const ids=Array.isArray(citation?.record_ids) ? citation.record_ids.filter(id=>typeof id==='string') : [];
+                const index=citationExplanationIndex(report),raw=citation?.support_details;
+                return ids.map(id=>{
+                    const own=raw && typeof raw==='object' && Object.prototype.hasOwnProperty.call(raw,id) ? raw[id] : null;
+                    const audit=index.get(id);
+                    const details=own && typeof own==='object' && Array.isArray(own.facts) ? own : audit?.support_details;
+                    return {id,audit,details:details && typeof details==='object' && Array.isArray(details.facts) ? details : null};
+                });
+            };
+            const appendCitationExplanation = (parent,citation,report) => {
+                const supported=citation.verified===true && citation.accepted!==false &&
+                    (!citation.support_verdict || citation.support_verdict==='supports');
+                const contradicted=citation.support_verdict==='contradicts';
+                const entries=citationExplanationEntries(citation,report);
+                const box=document.createElement('details'),summary=document.createElement('summary');
+                box.className='ai-citation-explanation';
+                box.dataset.supportState=supported ? 'verified' : contradicted ? 'contradicted' : 'unverified';
+                summary.textContent=supported ? 'Neden doğrulandı?' : contradicted ? 'Neden kaynakla uyuşmuyor?' : 'Neden doğrulanmadı?';
+                box.append(summary);parent.append(box);
+                let rendered=false;
+                // Build fact rows only when the user opens this explanation, never on token events.
+                box.addEventListener('toggle',()=>{
+                    if(!box.open || rendered)return;rendered=true;
+                    const paragraph=text=>{const p=document.createElement('p');p.textContent=text;box.append(p);};
+                    paragraph(supported ? 'Bu ifade için kaynak desteği doğrulandı.' : contradicted ?
+                        'Kaynak bu ifadeyle uyuşmuyor.' : 'Bu ifade için kesin kaynak desteği doğrulanmadı. Bu, ifadenin yanlış olduğunu tek başına göstermez.');
+                    if(citation.location_verified===true)paragraph('Alıntının PDF içindeki konumu doğrulandı.');
+                    else if(report?.mode==='text_only')paragraph('Bu sonuç metin üzerinden değerlendirildi; PDF konumu kontrol edilmedi.');
+                    const reasons=[...new Set(entries.flatMap(({audit})=>Array.isArray(audit?.reasons) ? audit.reasons : []))];
+                    if(reasons.length)paragraph(reasons.map(citationReason).join(' · '));
+                    const matches=entries.filter(entry=>entry.details);
+                    const rules={
+                        'finance-bound-values-1':['Gelir / kâr eşleştirmesi','Kurum, özellik, tutar, ölçek, para birimi, yıl, dönem ve zaman birlikte eşleşti.'],
+                        'headquarters-present-1':['Şirket merkezi eşleştirmesi','Aynı kurumun merkezi ve ifadenin zamanı eşleşti.'],
+                        'employee-count-past-1':['Çalışan sayısı eşleştirmesi','Aynı kurumun geçmiş çalışan sayısı eşleşti.'],
+                        'headquarters-present-employees-past-1':['Merkez ve çalışan sayısı eşleştirmesi','Merkez ve çalışan sayısı, kendi zamanları korunarak aynı kuruma bağlandı.']
+                    };
+                    const labels={entity:'Kurum / özne',attribute:'Özellik',value:'Değer',scale:'Ölçek',currency:'Para birimi',year:'Yıl',period:'Dönem',reporting_status:'İfade türü',tense:'Zaman'};
+                    const values={attribute:{revenue:'Gelir',profit:'Kâr',headquarters:'Merkez',employees:'Çalışan sayısı'},
+                        scale:{thousand:'Bin',million:'Milyon',billion:'Milyar'},period:{'fiscal year':'Mali yıl','calendar year':'Takvim yılı',year:'Yıl','unqualified-year':'Yıl türü belirtilmemiş'},
+                        reporting_status:{reported:'Bildirilen tutar',asserted:'Doğrudan ifade edilen tutar'},tense:{past:'Geçmiş zaman',present:'Şimdiki zaman'}};
+                    const scalar=value=>typeof value==='string' || typeof value==='number';
+                    for(const {id,details} of matches){
+                        const rule=details.policy==='controlled-statements-1' && Object.prototype.hasOwnProperty.call(rules,details.rule_id) ? rules[details.rule_id] : null;
+                        const title=document.createElement('strong');title.textContent=rule?.[0] || 'Kayıtlı eşleştirme ayrıntıları';box.append(title);
+                        if(rule && supported)paragraph(rule[1]);
+                        else if(!supported)paragraph('Alan eşleşmesi, tek başına nihai destek onayı değildir; yukarıdaki karar geçerlidir.');
+                        for(const fact of details.facts.slice(0,8)){
+                            if(!fact || typeof fact!=='object')continue;
+                            const list=document.createElement('dl');list.className='ai-citation-facts';
+                            for(const [key,label] of Object.entries(labels)){
+                                if(!Object.prototype.hasOwnProperty.call(fact,key) || !scalar(fact[key]) || fact[key]==='')continue;
+                                const term=document.createElement('dt'),value=document.createElement('dd');term.textContent=label;
+                                value.textContent=values[key] && Object.prototype.hasOwnProperty.call(values[key],fact[key]) ? values[key][fact[key]] : String(fact[key]);
+                                list.append(term,value);
+                            }
+                            if(list.childElementCount)box.append(list);
+                        }
+                        if(details.currency_convention==='unqualified-dollar-is-USD')paragraph('Bu eşleştirmede dolar / dollar / dollars / USD, USD olarak kabul edildi.');
+                        const technical=document.createElement('details'),label=document.createElement('summary');label.textContent='Teknik ayrıntılar';technical.append(label);
+                        technical.addEventListener('toggle',()=>{
+                            if(!technical.open || technical.querySelector('pre'))return;
+                            const pre=document.createElement('pre');pre.textContent=JSON.stringify({record_id:id,...details},null,2);technical.append(pre);
+                        });box.append(technical);
+                    }
+                    if(!matches.length)paragraph(supported ?
+                        'Bu kayıt mevcut metin/alan kontrolleriyle doğrulandı; ayrıntılı kural izi bulunmuyor.' :
+                        'Bu kayıt için ayrıntılı kural eşleşmesi bulunmuyor. Eski yanıtlar “Yeniden kontrol et” ile tekrar değerlendirilebilir.');
+                });
+                return box;
+            };
+            // [/C072]
+
             const downloadCitation = (data,format) => {
                 // The report omits passages during normal transport. They are
                 // already in this request's source panel; retain them on export
@@ -6810,6 +6909,7 @@ button.gonder-butonu {
                     if(unit.unmatched_parts?.length){const missing=document.createElement('p');missing.className='ai-source-note';missing.textContent='Eşleşmeyen bölüm: '+unit.unmatched_parts.join(' · ');li.append(missing);}
                     if(reasons.length){const explanation=document.createElement('p');explanation.className='ai-source-note';explanation.textContent=reasons.map(citationReason).join(' · ');li.append(explanation);}
                     for(const citation of (report.citations || []).filter(c=>(unit.record_ids || []).some(id=>c.record_ids?.includes(id)))){
+                        appendCitationExplanation(li,citation,report);
                         const source=(data.sources || []).find(s=>s.source_id===citation.source_id);if(!source)continue;
                         const button=document.createElement('button');button.type='button';button.className='ai-pdf-open-passage';button.textContent=`${source.title || 'PDF'} · Sayfa ${citation.page} · ${citation.supports || citation.answer}`;
                         button.addEventListener('click',()=>openSources(data,button,{key:citationSourceKey(source),quote:citation.quote,location:citation}));li.append(button);
