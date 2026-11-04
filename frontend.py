@@ -177,13 +177,19 @@ ASSETS = {
             const value = node.data.trim();
             if (Object.hasOwn(strings,value)) {
                 const template = node.data;
-                labels.push(() => { node.data = template.replace(value,t(value)); });
+                labels.push(() => {
+                    const next = template.replace(value,t(value));
+                    if (node.data !== next) node.data = next;
+                });
             }
         }
         for (const element of [root,...root.querySelectorAll('[placeholder],[title],[aria-label],[aria-valuetext]')]) {
             for (const attribute of attributes) {
                 const value = element.getAttribute(attribute);
-                if (Object.hasOwn(strings,value)) labels.push(() => element.setAttribute(attribute,t(value)));
+                if (Object.hasOwn(strings,value)) labels.push(() => {
+                    const next = t(value);
+                    if (element.getAttribute(attribute) !== next) element.setAttribute(attribute,next);
+                });
             }
         }
         return labels;
@@ -191,7 +197,7 @@ ASSETS = {
     const translate = root => labelsIn(root).forEach(render => render());
     staticLabels.push(...labelsIn(document.querySelector('.research-app')));
     const render = () => {
-        document.documentElement.lang = languageInput.value;
+        if (document.documentElement.lang !== languageInput.value) document.documentElement.lang = languageInput.value;
         staticLabels.forEach(update => update());
     };
     render();
@@ -230,7 +236,11 @@ let descriptorRaw=null,descriptor=null,composerPdfId='';
 // Geçici satırlar sunucu geçmişine yazılmaz; command_id ile tek kez uzlaştırılır.
 let pendingSend=null,syncId=null;
 const diagnostics=window.researchDiagnostics={lastSend:null};
-const nodes=new Map(),empty=$('.bubble-wrap').innerHTML;
+const nodes=new Map(),wrap=$('.bubble-wrap'),empty=wrap.innerHTML;
+let followChat=true, followFrame=0;
+wrap.addEventListener('scroll',()=>{
+ followChat=wrap.scrollHeight-wrap.clientHeight-wrap.scrollTop<100;
+},{passive:true});
 const post=(type,body={})=>window.parent.postMessage({isStreamlitMessage:true,type,...body},'*');
 const error=message=>{let n=$('.bridge-error');if(!n){n=document.createElement('div');n.className='bridge-error';n.setAttribute('role','alert');document.body.append(n);}n.textContent=t(message);n.hidden=false;clearTimeout(n.timer);n.timer=setTimeout(()=>n.hidden=true,6500);};
 const transmit=()=>{flight.sent=Date.now();post('streamlit:setComponentValue',{value:{...flight.value,attempt:flight.attempt++},dataType:'json'});};
@@ -267,18 +277,23 @@ const patchMessage=(target,html)=>{htmlTemplate.innerHTML=html;reconcileChildren
 // [D27] Mesaj düğümleri sabit tutulur; sadece değişen HTML ve kaynak satırı işaretlenir.
 // Böylece eski cevapların atıfları, kullanıcının taslağı ve focus gereksiz yere yeniden kurulmaz.
 const paint=rows=>{
- const wrap=$('.bubble-wrap'),near=wrap.scrollHeight-wrap.clientHeight-wrap.scrollTop<100;let changed=false;
+ let changed=false;
  if(rows.length&&$('.placeholder-content')){wrap.replaceChildren();changed=true;}
  const ids=new Set(rows.map(r=>r.id));for(const [key,n]of nodes)if(!ids.has(key)){n.remove();nodes.delete(key);changed=true;}
  let assistantIndex=0;
  for(const row of rows){let n=nodes.get(row.id);if(!n){n=document.createElement('div');n.className='message-row '+(row.role==='assistant'?'bot-row':'user-row');n.dataset.role=row.role;n.dataset.messageId=row.id;n.innerHTML=`<div class="message"><div class="message-content" data-testid="${row.role==='assistant'?'bot':'user'}"><div class="prose"></div></div></div>`;nodes.set(row.id,n);wrap.append(n);changed=true;}
  if(row.role==='assistant' && n.dataset.assistantIndex!==String(assistantIndex))n.dataset.assistantIndex=String(assistantIndex);
+ const settled = row.role==='user' || ['complete','error','cancelled'].includes(row.telemetry?.phase);
+ if(n.dataset.settled!==String(settled))n.dataset.settled=String(settled);
  if(row.role==='assistant')assistantIndex++;
  if(n._row!==row){n._row=row;ui()?.markSources(n);}
  if(n._html!==row.html){const started=performance.now();patchMessage(n.querySelector('.prose'),row.html||'');const elapsed=performance.now()-started;const measure=diagnostics.rendering||(diagnostics.rendering={updates:0,max_patch_ms:0,last_patch_ms:0});measure.updates++;measure.last_patch_ms=elapsed;measure.max_patch_ms=Math.max(measure.max_patch_ms,elapsed);n._html=row.html;changed=true;}
  if(row.image&&!n.querySelector('.message-image')){const img=document.createElement('img');img.className='message-image';img.alt='Gönderilen fotoğraf';img.src=row.image;n.querySelector('.message').prepend(img);changed=true;}}
  if(!rows.length&&!$('.placeholder-content')){wrap.innerHTML=empty;changed=true;}
- if(changed&&near)requestAnimationFrame(()=>wrap.scrollTop=wrap.scrollHeight);
+ if(changed&&followChat&&!followFrame)followFrame=requestAnimationFrame(()=>{
+  followFrame=0;
+  if(followChat)wrap.scrollTop=wrap.scrollHeight;
+ });
  return changed;
 };
 const restoreDraft=pending=>{const box=$('.mesaj-kutusu textarea');if(!box.value){box.value=pending.message;box.dispatchEvent(new Event('input',{bubbles:true}));}};
@@ -317,7 +332,7 @@ const render=async data=>{
  // başarılı PDF değişikliği chip oluşturur; varsayılana dönüş chip'i kaldırır.
  const activeId=descriptor?.id||'';
  if(composerPdfId&&composerPdfId!==activeId)composerPdfId='';
- if(reset!==data.reset_id){if(reset&&data.reset_reason==='pdf'){composerPdfId=data.active_kind==='uploaded'?activeId:'';await window.applePreparePdfConversation?.(true);}reset=data.reset_id;nodes.clear();$('.bubble-wrap').innerHTML=empty;ui()?.resetAnswers();field('#apple-runtime-state',{reset_id:reset},'apple-runtime-update');runtime='';}
+ if(reset!==data.reset_id){if(reset&&data.reset_reason==='pdf'){composerPdfId=data.active_kind==='uploaded'?activeId:'';await window.applePreparePdfConversation?.(true);}reset=data.reset_id;nodes.clear();followChat=true;wrap.innerHTML=empty;ui()?.resetAnswers();field('#apple-runtime-state',{reset_id:reset},'apple-runtime-update');runtime='';}
  const selectedPdf=composerPdfId===activeId&&activeId?{id:activeId,name:data.active_name}:null;
  ui()?.composerPdf?.(selectedPdf);
  if(renderedRows!==data.rows){paint(pendingSend?[...(data.rows||[]),...pendingSend.rows]:data.rows||[]);ui()?.restoreAnswers(data.rows||[]);renderedRows=data.rows;}
@@ -385,7 +400,7 @@ addEventListener('message',e=>{
  if(e.source!==parent||e.data?.type!=='streamlit:render')return;ready=true;const data=e.data.args?.snapshot;if(!data)return;
  if(flight&&data.ack===flight.value.id){const done=flight;flight=null;if(data.error?.id===done.value.id)done.reject(new Error(data.error.message));else done.resolve(data);}
  if(data.error&&data.error.id!==lastError){lastError=data.error.id;error(data.error.message);}
- acceptSnapshot(data);pump();height();
+ acceptSnapshot(data);pump();
  // [D39] İlk tam snapshot zaten eşitlenmiştir. Fazladan sync, ilk soruyu
  // komut kuyruğunda bir sunucu gidiş-dönüşü bekletiyordu. Eksik delta hâlâ sync ister.
 });
@@ -467,8 +482,8 @@ post('streamlit:componentReady',{apiVersion:1});height();
                 <button type="button" class="apple-topbar-button" data-apple-action="theme" title="Koyu/Açık tema">◐</button>
             </div>
         </div>
-        <div id="apple-settings-menu" class="apple-command-overlay" popover="manual" aria-hidden="true">
-            <div class="apple-command-palette" role="dialog" aria-label="Settings">
+        <div id="apple-settings-menu" class="apple-command-overlay" inert aria-hidden="true">
+            <div class="apple-command-palette" role="dialog" aria-modal="true" aria-label="Settings">
                 <div class="apple-command-head"><span>Settings</span><button type="button" class="apple-settings-close" data-apple-action="close-settings" aria-label="Settings menüsünü kapat">×</button></div>
                 <div class="apple-mode-section">
                     <div class="apple-mode-label">Arayüz modu</div>
@@ -508,7 +523,7 @@ post('streamlit:componentReady',{apiVersion:1});height();
 <button id="apple-pdf-view-submit" class="transport-field">PDF sayfasını getir</button><div id="apple-photo-upload" class="transport-field"><input type="file" accept="image/jpeg,image/png,image/webp,image/gif"></div><button id="apple-photo-clear" class="transport-field">Fotoğrafı kaldır</button>
 <div id="apple-mode-controls"><label><input type="radio" name="apple-mode-controls" value="0" checked>Kullanıcı</label><label><input type="radio" name="apple-mode-controls" value="1" >Geliştirici</label></div>
 <div id="apple-user-home" class="row apple-main-row apple-home-collapsed"><section class="column apple-chat-column">
-<div id="apple-chat" class="chatbot block" data-testid="chatbot"><button class="transport-field" id="native-clear" aria-label="Sohbeti temizle">Temizle</button><div class="bubble-wrap" role="log" aria-label="Sohbet"><div class="placeholder-content"><div class="placeholder"><div class="apple-empty-state"><div class="apple-intelligence-orb"><span></span></div><strong>Bir PDF ekleyerek başlayın</strong><div class="apple-example-prompts"><button class="apple-example-chip" data-empty-action="upload">PDF ekle</button></div></div></div></div></div></div>
+<div id="apple-chat" class="chatbot block" data-testid="chatbot"><button class="transport-field" id="native-clear" aria-label="Sohbeti temizle">Temizle</button><div class="bubble-wrap" lang="" role="log" aria-label="Sohbet"><div class="placeholder-content"><div class="placeholder"><div class="apple-empty-state"><div class="apple-intelligence-orb"><span></span></div><strong>Bir PDF ekleyerek başlayın</strong><div class="apple-example-prompts"><button class="apple-example-chip" data-empty-action="upload">PDF ekle</button></div></div></div></div></div></div>
 <div id="apple-composer" class="row chatgpt-composer"><button class="composer-plus" type="button" aria-label="Dosya ekle">＋</button><div class="mesaj-kutusu block"><textarea rows="2" placeholder="Mesajınızı yazın..." aria-label="Mesajınızı yazın"></textarea></div>
 <div id="apple-model-controls"><label><input type="radio" name="apple-model-controls" value="gpt-6-luna" checked>GPT-6 Luna</label><label><input type="radio" name="apple-model-controls" value="gpt-5.6-luna">GPT-5.6 Luna</label></div><div id="apple-detail-controls"><label><input type="radio" name="apple-detail-controls" value="İdeal" checked>Standart</label><label><input type="radio" name="apple-detail-controls" value="Detaylı" >Detaylı</label><label><input type="radio" name="apple-detail-controls" value="Çok Detaylı" >Çok Detaylı</label></div>
 <div class="block" id="apple-reasoning-widget"><button type="button" id="apple-settings-trigger" aria-haspopup="dialog" aria-expanded="false" aria-controls="apple-settings-popover" aria-label="Model ve detay ayarları">
@@ -3115,18 +3130,18 @@ body[data-apple-phase="thinking"] #apple-composer .mesaj-kutusu textarea {
     position: fixed;
     inset: 0;
     z-index: 10000;
-    display: none;
+    display: flex;
+    visibility: hidden;
+    pointer-events: none;
     align-items: flex-start;
     justify-content: center;
     padding-top: min(18vh, 150px);
-    background: rgba(15,23,42,.16);
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
+    background: rgba(15,23,42,.28);
 }
 
 .apple-command-overlay.open {
-    display: flex;
-    animation: appleOverlayIn .16s ease-out both;
+    visibility: visible;
+    pointer-events: auto;
 }
 
 .apple-command-palette {
@@ -3136,9 +3151,11 @@ body[data-apple-phase="thinking"] #apple-composer .mesaj-kutusu textarea {
     border-radius: 22px;
     background: rgba(250,250,252,.93);
     box-shadow: 0 28px 90px rgba(15,23,42,.24), inset 0 1px 0 rgba(255,255,255,.96);
-    backdrop-filter: blur(30px) saturate(170%);
-    -webkit-backdrop-filter: blur(30px) saturate(170%);
-    animation: applePaletteIn .24s var(--apple-spring) both;
+}
+
+#apple-chat .message-row[data-settled="true"] {
+    content-visibility: auto;
+    contain-intrinsic-block-size: auto 180px;
 }
 
 .apple-command-head {
@@ -3481,6 +3498,7 @@ html.apple-dark #apple-summary-detail {
     padding: 20px 12px;
     overflow: auto;
     z-index: 2147483001;
+    contain: layout paint;
 }
 
 #apple-settings-menu::backdrop {
@@ -3576,12 +3594,14 @@ html.apple-dark #apple-settings-menu [data-ui-mode][aria-pressed="true"] {
     max-height: calc(100dvh - 40px);
     overflow-y: auto;
     box-sizing: border-box;
-    background: var(--material-panel) !important;
-    backdrop-filter: var(--material-panel-filter) !important;
-    -webkit-backdrop-filter: var(--material-panel-filter) !important;
+    /* A live response behind Settings should not trigger a full-window blur. */
+    background: #fafafc !important;
     box-shadow: var(--material-panel-shadow) !important;
     border: 1px solid var(--material-line) !important;
     color: var(--intelligence-ink);
+}
+html.apple-dark #apple-settings-menu .apple-command-palette {
+    background: #28282b !important;
 }
 
 #apple-settings-popover#apple-settings-popover,
@@ -5602,7 +5622,7 @@ button.gonder-butonu {
     }
 
     #apple-global-settings-button#apple-global-settings-button,
-#apple-settings-menu#apple-settings-menu {
+    #apple-settings-menu#apple-settings-menu {
         display: none !important;
     }
 
@@ -8074,22 +8094,29 @@ button.gonder-butonu {
             };
 
             const overlay = $('.apple-command-overlay');
+            // Keep the dialog laid out outside the chat. Opening it only changes visibility.
+            if(overlay)document.body.append(overlay);
             const openPalette = () => {
                 if (mobileLayout.matches) return;
                 closeSettingsPopover();
+                if(!overlay || overlay.classList.contains('open'))return;
                 overlay?.classList.add('open');
+                overlay.inert=false;
                 overlay?.setAttribute('aria-hidden','false');
-                if (typeof overlay?.showPopover === 'function' && !overlay.matches(':popover-open')) overlay.showPopover();
                 $('#apple-global-settings-button')?.setAttribute('aria-expanded','true');
-                $('.apple-mode-options [aria-pressed="true"]')?.focus({preventScroll:true});
+                requestAnimationFrame(()=>{
+                    if(overlay.classList.contains('open') && !overlay.contains(document.activeElement)) {
+                        $('.apple-settings-close',overlay)?.focus({preventScroll:true});
+                    }
+                });
             };
             const closePalette = () => {
-                const wasOpen = overlay?.classList.contains('open');
-                if (overlay?.matches(':popover-open')) overlay.hidePopover();
-                overlay?.classList.remove('open');
-                overlay?.setAttribute('aria-hidden','true');
+                if(!overlay?.classList.contains('open'))return;
+                overlay.classList.remove('open');
+                overlay.inert=true;
+                overlay.setAttribute('aria-hidden','true');
                 $('#apple-global-settings-button')?.setAttribute('aria-expanded','false');
-                if (wasOpen && !mobileLayout.matches) $('#apple-global-settings-button')?.focus({preventScroll:true});
+                if (!mobileLayout.matches) $('#apple-global-settings-button')?.focus({preventScroll:true});
             };
 
             const photoUi={file:null,url:'',pending:false,ready:false,error:'',started:0,lastRaw:''};
@@ -8708,10 +8735,9 @@ button.gonder-butonu {
             document.addEventListener('change', scheduleRefresh);
             window.addEventListener('research-language-change', () => {
                 ui.telemetryKey = '';
-                ui.answers.forEach((_value, index) => {
-                    const row = $$('.bot-row')[index];
-                    if(row) sourceDirtyRows.add(row);
-                });
+                for(const row of $$('#apple-chat .bot-row')) {
+                    if(ui.answers.has(Number(row.dataset.assistantIndex))) sourceDirtyRows.add(row);
+                }
                 scheduleRefresh();
             });
 
