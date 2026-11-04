@@ -601,7 +601,7 @@ def ana_fikir_cikar(uzun_metin):
                 {"role": "user", "content": uzun_metin}
             ],
             max_tokens=150,  # 2-3 detaylı cümle için yeterli alan
-            temperature=0.0
+            temperature=0.2
         )
         ozet_usage = getattr(ozet_istegi, "usage", None)
         if ozet_usage:
