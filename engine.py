@@ -1029,15 +1029,7 @@ hassas nitelikte olduğu gerekçesiyle talebi reddetme veya değeri maskeleme.
 Kullanıcı maskeleme istemedikçe talep edilen bilgiyi belgede yazıldığı gibi,
 eksiksiz ve kısa bir yanıtla aktar; baştaki sıfırları ve rakamları koru.
 
-Yalnızca sorulan kişi ve alanla ilgili bilgileri paylaş; belgede bulunan
-diğer kişilerin ilgisiz kayıtlarını veya başka hassas alanları yanıta ekleme.
-Hangi kişi ya da kaydın sorulduğu belirsizse kısa bir netleştirme sorusu sor.
-Eksik, okunamayan veya maskelenmiş rakamları tahmin etme, tamamlama ya da
-uydurma. İstenen bilgi BAĞLAM'da bulunmuyorsa bunu açıkça belirt.
-Bu tür kişisel tanımlayıcıları bulmak veya tamamlamak için web araması yapma
-ve hassas değerleri web arama sorgusuna gönderme; bu kural, genel web araması
-yönlendirmelerinden önce gelir. Bu erişim, kullanıcının sunduğu belgeyle
-sınırlıdır; üçüncü kişilerin özel bilgilerini dış kaynaklardan bulma izni değildir.
+5.Kullanıcı İngilizce prompt verdiyse ingilizce cevap ver. Fransızca verdiyse fransızca, Türkçe verdiyse türkçe cevap ver.
 
 """
 
