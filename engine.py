@@ -1398,7 +1398,7 @@ def runtime_bitir(telemetri, usage, kaynaklar, web_sayisi=0, reasoning=None, cac
 
 # [D42] Öneri sürümü indeks biçiminden ayrıdır: eski tek genel soru yenilenirken
 # PDF'nin tamamı tekrar vektörleştirilmez. Sonuç belge arşiviyle birlikte saklanır.
-DOCUMENT_PROMPTS_VERSION = 2
+DOCUMENT_PROMPTS_VERSION = 3
 DOCUMENT_FALLBACK_PROMPT = {
     "label": "Belgenin ana konusu nedir?",
     "prompt": "Bu belgenin ana konusu nedir? Belgedeki bilgilere dayanarak kısaca açıkla.",
@@ -1458,48 +1458,48 @@ def arayuz_ornek_sorular(parcalar, kodlayici, indeks, eslesmeler):
 
     konular = [
         (r"burs\w*|scholarship\w*|bourse\w*", "Burs olanakları nelerdir?", "burs olanakları hakkında hangi bilgiler var?",
-         "What scholarships are available?"),
+         "What scholarships are available?", "What information is provided about scholarship opportunities?"),
         (r"konaklama\w*|yurt\w*|housing|accommodation|logement\w*|residence\w*|dormitor\w*", "Konaklama seçenekleri neler?", "konaklama seçenekleri hakkında hangi bilgiler var?",
-         "What housing options are available?"),
+         "What housing options are available?", "What information is provided about housing options?"),
         (r"vize\w*|visa\w*|residence permit|titre de sejour", "Vize için neler gerekiyor?", "vize ve oturum işlemleri için hangi bilgiler var?",
-         "What are the visa and residence permit requirements?"),
+         "What are the visa and residence permit requirements?", "What information is provided about visa and residence permit procedures?"),
         (r"tuition|scolarite|ogrenim ucret\w*|harc\w*", "Öğrenim ücretleri ne kadar?", "öğrenim ücretleri hakkında hangi bilgiler var?",
-         "How much is tuition?"),
+         "How much is tuition?", "What information is provided about tuition fees?"),
         (r"staj\w*|internship\w*|stage\w*", "Staj süreci nasıl işliyor?", "staj süreci hakkında hangi bilgiler var?",
-         "How do internships work?"),
+         "How do internships work?", "What information is provided about the internship process?"),
         (r"bitirme projesi|graduation project|final.year project|projet de fin", "Bitirme projesinde neler isteniyor?", "bitirme projesi hakkında hangi bilgiler var?",
-         "What does the final-year project require?"),
+         "What does the final-year project require?", "What information is provided about the final-year project?"),
         (r"laboratuvar\w*|laborator\w*|laboratoire\w*", "Laboratuvarda neler yapılıyor?", "laboratuvar çalışmaları hakkında hangi bilgiler var?",
-         "What lab work is described?"),
+         "What lab work is described?", "What information is provided about laboratory work?"),
         (r"akademik takvim|academic calendar|calendrier academique", "Akademik takvim nasıl?", "akademik takvimde hangi tarihler yer alıyor?",
-         "What dates are listed in the academic calendar?"),
+         "What dates are listed in the academic calendar?", "Which dates are listed in the academic calendar?"),
         (r"saglik sigorta\w*|health insurance|assurance maladie", "Sağlık sigortası nasıl yapılıyor?", "sağlık sigortası hakkında hangi bilgiler var?",
-         "How does health insurance work?"),
+         "How does health insurance work?", "What information is provided about health insurance?"),
         (r"ulasim\w*|transport\w*|public transit", "Ulaşım seçenekleri neler?", "ulaşım seçenekleri hakkında hangi bilgiler var?",
-         "What transport options are available?"),
+         "What transport options are available?", "What information is provided about transport options?"),
         (r"living (?:at|in)|campus life|student life|vie etudiante|kampuste yasam", "Kampüste yaşam nasıl?", "kampüste yaşam hakkında hangi bilgiler var?",
-         "What is campus life like?"),
+         "What is campus life like?", "What information is provided about campus life?"),
         (r"ders\w*|course\w*|curriculum|enseignement\w*", "Derslerde neler anlatılıyor?", "dersler ve program içeriği hakkında hangi bilgiler var?",
-         "What do the courses cover?"),
+         "What do the courses cover?", "What information is provided about courses and curriculum content?"),
         (r"ag yapilandirma\w*|network configur\w*|configuration reseau", "Ağ bağlantısı nasıl ayarlanıyor?", "ağ yapılandırması için hangi adımlar veriliyor?",
-         "How do I configure the network connection?"),
+         "How do I configure the network connection?", "Which steps are provided for network configuration?"),
         (r"pil degisim\w*|battery replacement|remplacement de la batterie", "Pil nasıl değiştiriliyor?", "pil değişimi için hangi adımlar veriliyor?",
-         "How do I replace the battery?"),
+         "How do I replace the battery?", "Which steps are provided for battery replacement?"),
         (r"hata kod\w*|error code\w*|code\w* d.erreur", "Hata kodları ne anlama geliyor?", "hata kodları ve çözümleri hakkında hangi bilgiler var?",
-         "What do the error codes mean, and how can I resolve them?"),
+         "What do the error codes mean, and how can I resolve them?", "What information is provided about error codes and their solutions?"),
         (r"kurulum\w*|installation|setup requirements", "Kurulum adımları neler?", "kurulum için hangi gereksinimler ve adımlar veriliyor?",
-         "What are the setup requirements and steps?"),
+         "What are the setup requirements and steps?", "What requirements and steps are provided for installation?"),
         (r"ihracat\w*|export\w*", "İhracat nasıl değişmiş?", "ihracatla ilgili hangi sonuçlar veriliyor?",
-         "How have exports changed?"),
+         "How have exports changed?", "What results are reported about exports?"),
         (r"yatirim\w*|investment\w*|investissement\w*", "Hangi yatırımlar yapılmış?", "yatırımlarla ilgili hangi bilgiler var?",
-         "What investments were made?"),
+         "What investments were made?", "What information is provided about investments?"),
         (r"gelir\w*|revenue\w*|chiffre d.affaires", "Gelirler nasıl değişmiş?", "gelirlerle ilgili hangi sonuçlar veriliyor?",
-         "How has revenue changed?"),
+         "How has revenue changed?", "What results are reported about revenue?"),
         (r"risk\w*|risque\w*", "Hangi riskler belirtiliyor?", "hangi riskler ve önlemler belirtiliyor?",
-         "What risks and precautions are listed?"),
+         "What risks and precautions are listed?", "What risks and precautions are described?"),
     ]
-    konular = [(re.compile(r"\b(?:" + desen + r")\b"), etiket, soru, ingilizce)
-               for desen, etiket, soru, ingilizce in konular]
+    konular = [(re.compile(r"\b(?:" + desen + r")\b"), etiket, soru, ingilizce_etiket, ingilizce_soru)
+               for desen, etiket, soru, ingilizce_etiket, ingilizce_soru in konular]
     adaylar = {}
 
     def ekle(anahtar, etiket, soru, ingilizce_etiket, ingilizce_soru, p_id, puan):
@@ -1534,12 +1534,13 @@ def arayuz_ornek_sorular(parcalar, kodlayici, indeks, eslesmeler):
             if len(destek) < 45 or len(kelimeler(destek)) < 6:
                 continue
             konu_norm = norm(konu)
-            eslesen = next(((j, etiket, soru, ingilizce) for j, (desen, etiket, soru, ingilizce) in enumerate(konular)
+            eslesen = next(((j, etiket, soru, ingilizce_etiket, ingilizce_soru)
+                            for j, (desen, etiket, soru, ingilizce_etiket, ingilizce_soru) in enumerate(konular)
                             if desen.search(konu_norm)), None)
             if eslesen:
-                j, etiket, soru, ingilizce = eslesen
+                j, etiket, soru, ingilizce_etiket, ingilizce_soru = eslesen
                 ekle(("topic", j), etiket, f"Belgedeki “{konu}” bilgilerine göre {soru}",
-                     ingilizce, f"Based on the “{konu}” section of the PDF, {ingilizce[0].lower() + ingilizce[1:]}",
+                     ingilizce_etiket, f"Based on the “{konu}” section of the PDF, {ingilizce_soru[0].lower() + ingilizce_soru[1:]}",
                      p_id, 20)
             else:
                 etiket = konu if len(konu) <= 36 else konu[:35].rsplit(" ", 1)[0] + "…"
@@ -1548,10 +1549,10 @@ def arayuz_ornek_sorular(parcalar, kodlayici, indeks, eslesmeler):
         for satir in satirlar:
             if len(satir) < 60 or len(kelimeler(satir)) < 8:
                 continue
-            for j, (desen, etiket, soru, ingilizce) in enumerate(konular):
+            for j, (desen, etiket, soru, ingilizce_etiket, ingilizce_soru) in enumerate(konular):
                 if desen.search(norm(satir)):
                     ekle(("topic", j), etiket, "Belgede " + soru,
-                         ingilizce, f"{ingilizce} Answer using the PDF.", p_id, 10)
+                         ingilizce_etiket, f"{ingilizce_soru} Answer using the PDF.", p_id, 10)
 
         # [D43] Başlık/konu sözlüğüne uymayan belgelerde gerçek metinden kısa
         # alıntılar kullan. Dosya adından konu uydurma; aynı alıntıyı çoğaltma.
