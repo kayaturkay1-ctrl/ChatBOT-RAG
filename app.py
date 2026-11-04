@@ -16,12 +16,17 @@ try:
 except (FileNotFoundError, st.errors.StreamlitSecretNotFoundError):
     pass
 
-from frontend import component_directory, startup_screen
+from frontend import component_directory, startup_screen, translate_ui
 
 ROOT = Path(__file__).resolve().parent
 # Üç dosya birlikte güncellenmelidir: yeni runtime fark protokolü eski JS ile karıştırılmamalı.
 # Şema anahtarı, hot-reload sırasında eski Session/component nesnesinin tekrar kullanılmasını önler.
-SESSION_SCHEMA_VERSION = "2026-11-04-luna6-request-v3"
+SESSION_SCHEMA_VERSION = "2026-11-04-luna6-ui-en-v4"
+
+
+def ui_language():
+    value = st.session_state.get("ui_language", st.query_params.get("language", "tr"))
+    return "en" if value == "en" else "tr"
 
 
 @st.cache_resource
@@ -58,12 +63,20 @@ def receive_command(command=None):
     # Her browser kendi Session'ına komut yollar; Session yalnız chat state'ini taşır.
     command = command or st.session_state.get("research-studio")
     if command and command.get("id") != st.session_state.get("_last_research_command"):
+        language = command.get("language")
+        language_changed = language in ("tr", "en") and language != ui_language()
+        if language in ("tr", "en"):
+            st.session_state["ui_language"] = language
+            if st.query_params.get("language") != language:
+                st.query_params["language"] = language
         session = st.session_state.research_session
         session.dispatch(command)
         st.session_state["_last_research_command"] = command.get("id")
         if command.get("action") == "open_pdf_upload" and (session.error or {}).get("id") != command.get("id"):
             st.session_state["_pdf_dialog_language"] = "en" if command.get("language") == "en" else "tr"
             st.session_state["_pdf_dialog_pending"] = True
+        if language_changed:
+            st.rerun()
 
 
 def dismiss_pdf_upload():
@@ -71,7 +84,7 @@ def dismiss_pdf_upload():
 
 
 def pdf_upload_dialog():
-    english = st.session_state.get("_pdf_dialog_language") == "en"
+    english = ui_language() == "en"
     def label(turkish, translation):
         return translation if english else turkish
 
@@ -107,7 +120,7 @@ def pdf_upload_dialog():
         try:
             session.start_native_pdf_upload(uploaded)
         except (ValueError, OSError) as error:
-            st.error(str(error))
+            st.error(translate_ui(str(error), ui_language()))
         else:
             st.session_state["_pdf_dialog_open"] = False
             st.session_state["_pdf_upload_epoch"] = epoch + 1
@@ -146,12 +159,12 @@ def studio():
     if not shared["bootstrap_complete"]:
         with st.container(key="pdf-startup"):
             # Yalnız gerçek aşama/sayaçları göster; süreyi ilerleme yüzdesine dönüştürme.
-            st.html(startup_screen(shared, time.perf_counter() - session.knowledge.bootstrap_started))
+            st.html(startup_screen(shared, time.perf_counter() - session.knowledge.bootstrap_started, ui_language()))
         return
     if shared["bootstrap_error"] and not st.session_state.get("_startup_recovery"):
         with st.container(key="pdf-startup"):
-            st.error(shared["bootstrap_error"])
-            if st.button("Başka PDF yükle", key="startup-recovery"):
+            st.error(translate_ui(shared["bootstrap_error"], ui_language()))
+            if st.button(translate_ui("Başka PDF yükle", ui_language()), key="startup-recovery"):
                 st.session_state["_startup_recovery"] = True
                 st.session_state["_pdf_dialog_open"] = True
                 st.rerun()
@@ -172,7 +185,7 @@ def studio():
 
 def main():
     st.set_page_config(
-        page_title="Akıllı Asistan",
+        page_title=translate_ui("Akıllı Asistan", ui_language()),
         page_icon="📚",
         layout="wide",
         initial_sidebar_state="collapsed",
@@ -211,7 +224,7 @@ def main():
     if "research_session" not in st.session_state:
         # Model import'u ilk ekrandan önce sessizce bekletmesin; sıcak process'te
         # Python import cache'i ve ortak kaynak cache'i aynı modeli/indeksi kullanır.
-        with st.spinner("Model ve ortak PDF başlatılıyor…", show_time=True):
+        with st.spinner(translate_ui("Model ve ortak PDF başlatılıyor…", ui_language()), show_time=True):
             initialization_started = time.perf_counter()
             from engine import Session
             st.session_state.research_session = Session(shared_knowledge_base(SESSION_SCHEMA_VERSION))
@@ -219,7 +232,7 @@ def main():
 
     studio()
     if st.session_state.get("_pdf_dialog_open"):
-        title = ("Upload a shared PDF collection" if st.session_state.get("_pdf_dialog_language") == "en"
+        title = ("Upload a shared PDF collection" if ui_language() == "en"
                  else "Ortak PDF koleksiyonu yükle")
         st.dialog(title, width="medium", on_dismiss=dismiss_pdf_upload)(pdf_upload_dialog)()
 
