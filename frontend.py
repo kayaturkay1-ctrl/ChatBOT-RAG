@@ -3,7 +3,7 @@ import hashlib,os,tempfile
 from pathlib import Path
 # JavaScript açıklamaları ilgili kodun yanındadır: D26–D34, D37, D39–D41, D44–D54.
 # CSS tasarımı korundu; animasyon/GPU etkisi gerçek tarayıcı profilinde ayrıca ölçülmelidir.
-CITATION_UI_SCHEMA_VERSION = 2
+CITATION_UI_SCHEMA_VERSION = 3
 ASSETS = {
 'preferences.js': r"""(() => {
     'use strict';
@@ -34,6 +34,7 @@ ASSETS = {
     "Hafızayı aç / kapat": "Toggle memory",
     "Hazır": "Ready",
     "Hazır.": "Ready.",
+    "Hazır. Varsayılan PDF eklenmedi.": "Ready. No default PDF is configured.",
     "Henüz bir istek gönderilmedi.": "No request sent yet.",
     "Inspector'ı aç / kapat": "Toggle inspector",
     "Inspector'ı gizle/göster": "Show or hide inspector",
@@ -88,6 +89,9 @@ ASSETS = {
     "Sohbet hafızası hazırlanıyor…": "Preparing chat memory…",
     "PDF işleniyor": "Processing PDF",
     "PDF inceleniyor": "Searching the PDF",
+    "Model hazırlanıyor": "Preparing the model",
+    "Arama hazırlanıyor": "Preparing the search",
+    "PDF aranıyor": "Searching the PDF",
     "Düşünüyor": "Thinking",
     "Web araştırıyor": "Searching the web",
     "Yanıtlıyor": "Responding",
@@ -122,6 +126,119 @@ ASSETS = {
     "Aktif PDF ve FAISS indeksi tüm kullanıcılar için ortaktır.": "The active PDF and FAISS index are shared.",
     "Varsayılan PDF eklenmedi: sunucuya default.pdf koyun.": "No default PDF is configured. Add default.pdf on the server.",
     "E5 vektörleme ilerlemesi": "E5 embedding progress",
+    "Ortak indeks yükleniyor…": "Loading the shared index…",
+    "Ortak PDF hazırlanıyor…": "Preparing the shared PDF…",
+    "Varsayılan ortak PDF hazırlanıyor…": "Preparing the default PDF…",
+    "PDF indeksi hazır; E5 modeli hazırlanıyor…": "The PDF index is ready. Loading the E5 model…",
+    "Kaynak haritası oluşturuluyor…": "Mapping PDF sources…",
+    "PDF içeriğinden örnek sorular hazırlanıyor…": "Preparing suggested questions from the PDF…",
+    "Ortak indeks diske kaydediliyor…": "Saving the shared index…",
+    "Örnek sorular kaydediliyor…": "Saving suggested questions…",
+    "PDF metni okunuyor…": "Reading PDF text…",
+    "Arama indeksi hazır; PDF önizlemesi hazırlanıyor…": "The search index is ready. Preparing the PDF preview…",
+    "Koleksiyon vektörleri hazırlanıyor…": "Embedding the document collection…",
+    "E5 modeli yükleniyor": "Loading the E5 model",
+    "Tokenlar hazırlanıyor": "Preparing tokens",
+    "Model sırası bekleniyor": "Waiting for the model",
+    "Vektörler hesaplanıyor": "Computing embeddings",
+    "Vektör batch'i tamamlandı": "Embedding batch complete",
+    "Vektörleme": "Embedding",
+    "PDF hazırlanıyor": "Preparing the PDF",
+    "PDF alındı": "PDF received",
+    "Metin çıkarılıyor": "Extracting text",
+    "Kaynak haritası oluşturuluyor": "Mapping sources",
+    "Belge işlenemedi": "Could not process the document",
+    "Belge hazırlanıyor": "Preparing the document",
+    "Kaynak kapsaması": "Citation coverage",
+    "Kaynakla eşleşen cümleler": "Sentences linked to a source",
+    "Paragraf, liste ve tablo cümlelerindeki atıf eşleşmeleri sayılır; kod ve başlıklar hariçtir. Bu bir doğruluk veya güven skoru değildir.": "Counts citation links in paragraphs, lists, and tables. Code and headings are excluded. This metric measures coverage.",
+    "Henüz tamamlanmış yanıt yok.": "No completed answer yet.",
+    "Ölçülebilecek cümle bulunamadı.": "No sentences to measure.",
+    "Cümle eşleşmeleri hazırlanıyor…": "Matching sentences to sources…",
+    "Yanıt tamamlanınca hesaplanır.": "Calculated when the answer is complete.",
+    "Tamamlanmayan yanıtta kapsama hesaplanmadı.": "Coverage was skipped for the incomplete answer.",
+    "Değerlendirilecek metin yok.": "No text to evaluate.",
+    "CitationEngine denetimi": "CitationEngine audit",
+    "Kayıt / kaynak": "Record / source",
+    "Konum": "Location",
+    "Destek": "Support",
+    "Kabul / gerekçe": "Decision / reason",
+    "PDF’de bulundu": "Located in the PDF",
+    "Doğrulanmadı": "Unverified",
+    "Kabul": "Accepted",
+    "Ret": "Rejected",
+    "İddialar ve gruplar": "Claims and groups",
+    "Kayıtlar ve eşleştirme girdileri": "Records and matching inputs",
+    "Performans, belge sürümleri ve karar politikası": "Performance, document versions, and decision policy",
+    "Kapsam ve tablo anotasyonlarıyla yeniden kontrol": "Verify again with scope and table annotations",
+    "Kaynak metni ve PDF değiştirilemez. Yalnız mevcut kaynakların scope/facts/tables anotasyonları ile kayıt anotasyonları girilir. Alanlar ve koordinatlar motor tarafından yeniden kontrol edilir.": "Enter scope, fact, table, or record annotations for the existing sources. The engine checks fields and coordinates again.",
+    "Kaynak ve iddia anotasyonları JSON": "Source and claim annotations JSON",
+    "Esas alınacak tarih": "Effective date",
+    "Anotasyonları doğrula ve yeniden kontrol et": "Validate annotations and verify again",
+    "Yeniden kontrol istendi.": "Verification requested.",
+    "Geçerli JSON girin: ": "Enter valid JSON: ",
+    "Kaynak değerlendirme tarihi": "Citation verification date",
+    "Tarih seçildiğinde geçerlilik bilgisi olmayan kaynakların dönem desteği doğrulanamaz.": "When an effective date is selected, the engine requires validity dates to verify time-sensitive support.",
+    "Geçersiz model veya detay seviyesi.": "Invalid model or detail level.",
+    "Kütüphane": "Library",
+    "bilinmiyor": "unknown",
+    "Atıf kaydı": "Citation records",
+    "Bağlanan": "Linked",
+    "Doğrudan eşleşme": "Exact matches",
+    "Model cümle kaynak kaydı döndürmedi": "The model returned no sentence citation records",
+    "kullanılmayan parent": "unused parent",
+    "cevap metni eşleşmedi": "answer text did not match",
+    "cevapta tekrar eden ifade": "repeated phrase in the answer",
+    "tablo satırı belirsiz": "ambiguous table row",
+    "tablo kimliği uyuşmadı": "table ID did not match",
+    "alan/değer uyuşmadı": "field or value did not match",
+    "alıntı konumu belirsiz": "quote location unresolved",
+    "değer/koşul uyuşmadı": "value or condition conflict",
+    "alt iddia uyuşmadı": "subclaim conflict",
+    "belge kullanılamıyor": "document unavailable",
+    "belge değişti": "document changed",
+    "geçersiz kayıt": "invalid record",
+    "Alan/metin kanıtı bulunamadı": "No field or text evidence",
+    "Birden fazla kanıt konumu": "Multiple evidence locations",
+    "PDF konumu doğrulanamadı": "PDF location could not be verified",
+    "Bu kaynağın PDF tanımı artık kullanılamıyor.": "The PDF for this source is no longer available.",
+    "Sayfa yükleniyor…": "Loading page…",
+    "Bu aramayla eşleşen bölüm bulunamadı.": "No sections match this search.",
+    "PDF sayfasında göster": "Show on PDF page",
+    "Web araması yapıldı; API bu yanıt için kaynak bağlantısı iletmedi.": "Web search ran. The API returned no source links for this answer.",
+    "Fotoğraf yükleniyor…": "Uploading image…",
+    "Mesajla birlikte gönderilecek": "Will be sent with your message",
+    "Lütfen bir PDF dosyası seçin.": "Select a PDF file.",
+    "PDF dosyasını açılan yükleme alanına bırakın.": "Drop the PDF in the upload area.",
+    "Sohbet temizlendi": "Chat cleared",
+    "Sohbet geçişi tamamlanamadı; tekrar deneyin.": "The chat could not be reset. Try again.",
+    "PDF seçicisi hazırlanamadı.": "The PDF picker could not be opened.",
+    "PDF seçicisi hazırlanamadı; tekrar deneyin.": "The PDF picker could not be opened. Try again.",
+    "Fotoğrafın yüklenmesini bekleyin.": "Wait for the image to finish uploading.",
+    "PDF güncellemesinin tamamlanmasını bekleyin.": "Wait for the PDF update to finish.",
+    "Yeni sohbet hazırlanıyor.": "Preparing a new chat.",
+    "Koyu tema açıldı": "Dark mode enabled",
+    "Açık tema açıldı": "Light mode enabled",
+    "Yükleme tamamlanamadı. Fotoğrafı kaldırıp yeniden seçin.": "The upload failed. Remove the image and select it again.",
+    "En fazla 20 MB boyutunda JPG, PNG, WebP veya hareketsiz GIF seçin.": "Select a JPG, PNG, WebP, or still GIF up to 20 MB.",
+    "Fotoğraf seçicisi hazırlanamadı. Tekrar deneyin.": "The image picker could not be opened. Try again.",
+    "Mevcut yanıtın tamamlanmasını bekleyin": "Wait for the current answer to finish",
+    "Temizleme düğmesi bulunamadı": "Could not find the clear button",
+    "PDF güncellenirken hata oluştu": "The PDF update failed",
+    "Veritabanı başarıyla güncellendi": "Database updated",
+    "Süre": "Duration",
+    "Belge": "Document",
+    "Kaynakları kapat": "Close sources",
+    "Pasaj": "Passage",
+    "Sayfa bilgisi yok": "Page information unavailable",
+    "İlgili pasaj": "Relevant passage",
+    "Alıntı bulundu · anlam eşlemesi doğrulanmadı": "Quote located · support unverified",
+    "İncelenen kaynaklar · CitationEngine doğrulaması sürüyor. Bu pasajların cevabı desteklediği henüz doğrulanmadı.": "CitationEngine is checking these passages for evidence that supports the answer.",
+    "Bu yanıtta kullanılan PDF pasajları bildirilmedi. Varsa doğrulanmış web kaynakları aşağıda gösterilir.": "The model did not report any PDF passages for this answer. Verified web sources appear below when available.",
+    "CitationEngine tarafından konumu doğrulanan PDF alıntıları ve API tarafından iletilen gerçek web bağlantıları. Anlam desteği her alıntıda ayrıca belirtilir.": "CitationEngine verified the locations of these PDF quotes. Each quote shows its support verdict. Web links come from the API.",
+    "OPENAI_API_KEY uygulama Secrets ayarına eklenmelidir.": "Add OPENAI_API_KEY to the app's Secrets settings.",
+    "Dosya yüklemesinin tamamlanmasını bekleyin.": "Wait for the upload to finish.",
+    "Mesaj çok uzun.": "The message is too long.",
     "Mevcut işlemin tamamlanmasını bekleyin.": "Wait for the current operation to finish.",
     "Dosya en fazla 20 MB olabilir.": "The file must be 20 MB or smaller.",
     "hakkında ne öğrenmek istersiniz?": "What would you like to know about this PDF?",
@@ -164,7 +281,16 @@ ASSETS = {
     const webInput = document.querySelector('#apple-web-search');
     languageInput.value = get('research.language') === 'en' ? 'en' : 'tr';
     webInput.checked = get('research.webSearch') !== 'off';
-    const t = value => languageInput.value === 'en' ? (strings[value] ?? value) : value;
+    const t = value => languageInput.value === 'en' && Object.hasOwn(strings,value) ? strings[value] : value;
+    const statusText = value => {
+        const translated = t(value);
+        if (translated !== value || languageInput.value !== 'en') return translated;
+        const end = value.indexOf(': ');
+        if (end < 0) return value;
+        const label = value.slice(0,end);
+        const localized = t(label);
+        return localized === label ? value : localized + value.slice(end).replace(/ sn$/,' s');
+    };
     const staticLabels = [];
     const attributes = ['placeholder', 'title', 'aria-label', 'aria-valuetext'];
     const labelsIn = root => {
@@ -210,7 +336,7 @@ ASSETS = {
     window.researchPreferences = {
         get language() { return languageInput.value; },
         get webSearch() { return webInput.checked; },
-        t, translate
+        t, translate, statusText
     };
 })();
 """,
@@ -344,7 +470,9 @@ const render=async data=>{
  const ingestionContext=data.busy||'';
  if(data.ingestion!==lastIngestion||ingestionContext!==lastIngestionContext){lastIngestion=data.ingestion;lastIngestionContext=ingestionContext;ui()?.ingestion?.(data.ingestion,{active:data.busy==='upload',chat:data.busy==='chat'});diagnostics.lastPdf=data.ingestion?.profile||diagnostics.lastPdf;}
  if(data.photo!==photo){photo=data.photo;field('#apple-photo-state',photo,'apple-photo-update');}
- if($('#apple-update-status textarea').value!==(data.status||''))$('#apple-update-status textarea').value=data.status||'';if($('#request-log').value!==data.request_log)$('#request-log').value=data.request_log||'';
+ const status=preferences.statusText(data.status||''),log=t(data.request_log||'');
+ if($('#apple-update-status textarea').value!==status)$('#apple-update-status textarea').value=status;
+ if($('#request-log').value!==log)$('#request-log').value=log;
  if($('#token-card')._html!==data.token_card){$('#token-card').innerHTML=data.token_card||'';preferences.translate($('#token-card'));$('#token-card')._html=data.token_card;}
  setDisabled('.gonder-butonu',Boolean(pendingSend)||Boolean(data.busy)||!data.storage_ready);
  setDisabled('#apple-pdf-upload input',Boolean(pendingSend)||Boolean(data.busy)||!data.storage_ready);
@@ -359,8 +487,9 @@ const render=async data=>{
  const card=$('#ai-ingestion-card');
  if(card){
   let cancel=$('#apple-ingestion-cancel');if(!cancel){cancel=document.createElement('button');cancel.id='apple-ingestion-cancel';cancel.type='button';cancel.textContent=t('İptal');cancel.addEventListener('click',()=>{cancel.disabled=true;command('stop').catch(e=>error(e.message));});card.append(cancel);}
-  cancel.hidden=data.busy!=='upload';cancel.disabled=data.ingestion?.cancellable===false;
-  let meter=card.querySelector('progress');if(!meter){meter=document.createElement('progress');meter.setAttribute('aria-label','E5 vektörleme ilerlemesi');card.querySelector('.ai-ingestion-copy').append(meter);}
+  cancel.textContent=t('İptal');cancel.hidden=data.busy!=='upload';cancel.disabled=data.ingestion?.cancellable===false;
+  let meter=card.querySelector('progress');if(!meter){meter=document.createElement('progress');card.querySelector('.ai-ingestion-copy').append(meter);}
+  meter.setAttribute('aria-label',t('E5 vektörleme ilerlemesi'));
   meter.hidden=data.ingestion?.stage!=='embedding';const total=data.ingestion?.total||0;if(total>0&&data.ingestion?.embedding_stage){meter.max=total;meter.value=data.ingestion.done||0;}else meter.removeAttribute('value');
  }
  if(data.pdf_result&&data.pdf_result.request_id!==lastPdf){lastPdf=data.pdf_result.request_id;field('#apple-pdf-view-response',data.pdf_result,'apple-pdf-page');command('page_ack',{request_id:lastPdf}).catch(e=>error(e.message));}
@@ -377,7 +506,7 @@ const drain=async()=>{if(rendering)return;rendering=true;try{while(pendingRender
 let renderFrame=0;
 const scheduleRender=()=>{if(!renderFrame)renderFrame=requestAnimationFrame(()=>{renderFrame=0;void drain();});};
 addEventListener('research-language-change',()=>{
- if(latest){$('#token-card')._html=undefined;revision=-1;pendingRender=latest;scheduleRender();}
+ if(latest){$('#token-card')._html=undefined;lastIngestion=null;revision=-1;pendingRender=latest;scheduleRender();}
 });
 const acceptSnapshot=data=>{
  // Önce sıra kontrolü: atlanmış bir delta yeni belge önbelleğini de bozmamalı.
@@ -6465,14 +6594,7 @@ button.gonder-butonu {
                 }
 
                 const bar = $('.apple-topbar');
-                if (bar) {
-                    if (bar.dataset.phase !== normalized) bar.dataset.phase = normalized;
-                    const phaseLabel = $('.apple-topbar-phase', bar);
-                    if (phaseLabel) {
-                        const nextLabel = normalized === 'thinking' ? 'Düşünüyor' : normalized === 'web' ? 'Web araştırıyor' : normalized === 'streaming' ? 'Yanıtlıyor' : 'Hazır';
-                        if (phaseLabel.textContent !== nextLabel) phaseLabel.textContent = nextLabel;
-                    }
-                }
+                if (bar && bar.dataset.phase !== normalized) bar.dataset.phase = normalized;
 
             };
 
@@ -6530,8 +6652,9 @@ button.gonder-butonu {
                 if (ui.phase !== phase && phase === 'complete') ui.completeUntil = performance.now() + 700;
                 ui.phase = phase;
                 setAppPhase(phase === 'cancelled' ? 'ready' : phase);
-                const label = $('.apple-topbar-phase');
-                putText(label, phase === 'complete' ? 'Hazır' : phaseNames[phase] || 'Hazır');
+                const retrievalLabels = {loading:'Model hazırlanıyor',queue:'Arama hazırlanıyor',embedding:'PDF aranıyor'};
+                const retrieval = phase === 'retrieval' && ui.request?.phase === phase && retrievalLabels[ui.request.retrieval_stage];
+                putText($('.apple-topbar-phase'), t(retrieval || phaseNames[phase === 'complete' ? 'ready' : phase] || 'Hazır'));
             };
             const acceptRuntime = raw => {
                 let data;
@@ -6550,14 +6673,6 @@ button.gonder-butonu {
                 if (data.id && data.id !== ui.request?.id) { ui.processingBox=null; ui.morphed=null; }
                 ui.request = data;
                 setUiPhase(data.phase);
-                if (data.phase === 'retrieval' && data.retrieval_stage) {
-                    const retrievalLabels = {
-                        loading: 'Model hazırlanıyor',
-                        queue: 'Arama hazırlanıyor',
-                        embedding: 'PDF aranıyor'
-                    };
-                    putText($('.apple-topbar-phase'), retrievalLabels[data.retrieval_stage] || 'PDF inceleniyor');
-                }
                 if (data.id) rememberAnswer(data.assistant_index,data);
                 scheduleRefresh();
             };
@@ -6770,10 +6885,13 @@ button.gonder-butonu {
                 putText($('strong',ingestionCard),doc?.name || ingestion.name || $('strong',ingestionCard).textContent || 'PDF');
                 const pageCount=doc?.pages||ingestion.pages;
                 const metrics=ingestion.stage==='embedding'?ingestion.embedding_metrics:null;
-                const actual=metrics?`${metrics.batches||0} batch tamamlandı · ${metrics.encoded||0} girdi hesaplandı · ${metrics.cached||0} önbellekten`:'';
-                putText($('small',ingestionCard),[pageCount?`${pageCount} sayfa`:'PDF hazırlanıyor',actual].filter(Boolean).join(' · '));
+                const en=preferences.language==='en';
+                const actual=metrics ? en
+                    ? `${metrics.batches||0} batches completed · ${metrics.encoded||0} inputs encoded · ${metrics.cached||0} cached`
+                    : `${metrics.batches||0} batch tamamlandı · ${metrics.encoded||0} girdi hesaplandı · ${metrics.cached||0} önbellekten` : '';
+                putText($('small',ingestionCard),[pageCount?`${pageCount} ${en ? 'pages' : 'sayfa'}`:t('PDF hazırlanıyor'),actual].filter(Boolean).join(' · '));
                 ingestionCard.title=ingestion.model_file||'';
-                putText($('.ai-ingestion-copy span',ingestionCard),ingestion.message || ({received:'PDF alındı',extracting:'Metin çıkarılıyor',mapping:'Kaynak haritası oluşturuluyor',ready:'Hazır',error:'Belge işlenemedi'})[ingestion.stage] || 'Belge hazırlanıyor');
+                putText($('.ai-ingestion-copy span',ingestionCard),preferences.statusText(ingestion.message || ({received:'PDF alındı',extracting:'Metin çıkarılıyor',mapping:'Kaynak haritası oluşturuluyor',ready:'Hazır',error:'Belge işlenemedi'})[ingestion.stage] || 'Belge hazırlanıyor'));
                 const pages=$('.ai-ingestion-pages',ingestionCard);
                 if(doc && pages.dataset.documentId!==doc.id) {
                     pages.dataset.documentId=doc.id;
@@ -6810,7 +6928,7 @@ button.gonder-butonu {
                 if(!note){note=document.createElement('p');note.className='ai-request-error ai-source-note';note.setAttribute('role','status');panel.append(note);}
                 const data=ui.request,failed=data?.phase==='error';
                 if(note.hidden===failed)note.hidden=!failed;
-                const parts=failed ? [data.error_message,data.error_type,data.http_status ? 'HTTP '+data.http_status : '',data.incomplete_reason,data.api_error_code,data.total_ms != null ? 'Süre: '+durationText(data.total_ms) : '',data.error_request_id || data.response_id].filter(Boolean) : [];
+                const parts=failed ? [data.error_message,data.error_type,data.http_status ? 'HTTP '+data.http_status : '',data.incomplete_reason,data.api_error_code,data.total_ms != null ? t('Süre')+': '+durationText(data.total_ms) : '',data.error_request_id || data.response_id].filter(Boolean) : [];
                 putText(note,parts.join(' · '));
             };
             const renderTelemetry = () => {
@@ -6825,7 +6943,7 @@ button.gonder-butonu {
                 const metrics=[['Query embedding',data.embedding_ms,'time'],['FAISS',data.faiss_ms,'time'],['Parent bağlamı',data.parent_count,'count'],['Web çağrısı',data.web_calls,'count'],['İlk token',data.first_token_ms,'time'],['Toplam',data.total_ms,'time']];
                 $('.ai-timeline',panel).innerHTML=metrics.map(([label,value,type])=>`<div class="ai-metric" data-pending="${value == null}"><span>${t(label)}</span><strong>${type==='time' ? durationText(value) : value == null ? '—' : escapeHtml(value)}</strong></div>`).join('');
                 const retrieval=data.retrieval || [];
-                $('.ai-retrieval',panel).innerHTML=retrieval.length ? '<h4>Retrieval · Kosinüs benzerliği (−1 → 1)</h4>'+retrieval.map(item=>{
+                $('.ai-retrieval',panel).innerHTML=retrieval.length ? '<h4>'+t('Retrieval · Kosinüs benzerliği (−1 → 1)')+'</h4>'+retrieval.map(item=>{
                     const score=Number(item.score), width=Number.isFinite(score) ? Math.max(0,Math.min(100,(score+1)*50)) : 0;
                     return `<div class="ai-score-row"><span>Parent ${escapeHtml(item.parent)}</span><span class="ai-score-track"><i style="width:${width}%"></i></span><b>${Number.isFinite(score) ? score.toFixed(3) : '—'}</b></div>`;
                 }).join('') : '';
@@ -7037,8 +7155,8 @@ button.gonder-butonu {
                     list.append(li);
                 }
                 card.append(list);
-                const dateLabel=document.createElement('label');dateLabel.textContent='Esas alınacak tarih (isteğe bağlı) ';const asOf=document.createElement('input');asOf.type='date';asOf.value=report.diagnostics?.graph_policy?.as_of || '';asOf.setAttribute('aria-label','Kaynak değerlendirme tarihi');dateLabel.append(asOf);card.append(dateLabel);
-                const dateNote=document.createElement('small');dateNote.textContent='Tarih seçildiğinde geçerlilik bilgisi olmayan kaynakların dönem desteği doğrulanamaz.';card.append(dateNote);
+                const dateLabel=document.createElement('label');dateLabel.textContent=t('Esas alınacak tarih (isteğe bağlı)')+' ';const asOf=document.createElement('input');asOf.type='date';asOf.value=report.diagnostics?.graph_policy?.as_of || '';asOf.setAttribute('aria-label',t('Kaynak değerlendirme tarihi'));dateLabel.append(asOf);card.append(dateLabel);
+                const dateNote=document.createElement('small');dateNote.textContent=t('Tarih seçildiğinde geçerlilik bilgisi olmayan kaynakların dönem desteği doğrulanamaz.');card.append(dateNote);
                 const actions=document.createElement('div');actions.className='ai-citation-actions';
                 for(const [label,action] of [['Kaynaklı Markdown indir',()=>downloadCitation(data,'md')],['Doğrulama JSON indir',()=>downloadCitation(data,'json')],['Yeniden kontrol et',()=>window.dispatchEvent(new CustomEvent('apple-citation-reverify',{detail:{request_id:data.id,as_of:asOf.value || null}}))]]){
                     const button=document.createElement('button');button.type='button';button.textContent=t(label);button.addEventListener('click',action);actions.append(button);
@@ -7050,26 +7168,26 @@ button.gonder-butonu {
                 let card=$('#apple-citation-audit',panel);if(!data?.citation_report){card?.remove();return;}
                 const report=data.citation_report,key=preferences.language+'|'+(report.decision_id || JSON.stringify(report.diagnostics));
                 if(card?.dataset.decisionId===key)return;card?.remove();card=document.createElement('section');card.id='apple-citation-audit';card.dataset.decisionId=key;
-                const title=document.createElement('h4');title.textContent='CitationEngine denetimi';card.append(title);
+                const title=document.createElement('h4');title.textContent=t('CitationEngine denetimi');card.append(title);
                 const funnel=document.createElement('p');funnel.textContent=Object.entries(data.citation_diagnostics?.funnel || {}).map(([key,n])=>`${key}: ${n}`).join(' · ');card.append(funnel);
                 const table=document.createElement('table'),head=document.createElement('tr');
-                for(const label of ['Kayıt / kaynak','Konum','Destek','Kabul / gerekçe']){const th=document.createElement('th');th.textContent=label;head.append(th);}table.append(head);
+                for(const label of ['Kayıt / kaynak','Konum','Destek','Kabul / gerekçe']){const th=document.createElement('th');th.textContent=t(label);head.append(th);}table.append(head);
                 for(const audit of report.audit || []){
                     const tr=document.createElement('tr');
-                    const values=[`${audit.record_id} / ${audit.source_id}`,audit.location_verified?'PDF’de bulundu':'Doğrulanmadı',`${audit.support_verdict} · ${audit.support_basis}`,`${audit.accepted?'Kabul':'Ret'} · ${(audit.reasons || []).map(citationReason).join(', ')}`];
+                    const values=[`${audit.record_id} / ${audit.source_id}`,t(audit.location_verified?'PDF’de bulundu':'Doğrulanmadı'),`${audit.support_verdict} · ${audit.support_basis}`,`${t(audit.accepted?'Kabul':'Ret')} · ${(audit.reasons || []).map(citationReason).join(', ')}`];
                     for(const value of values){const td=document.createElement('td');td.textContent=value;tr.append(td);}table.append(tr);
                 }
                 card.append(table);
                 for(const [label,value] of [['İddialar ve gruplar',{claims:report.claims,groups:report.groups}],['Kayıtlar ve eşleştirme girdileri',report.records],['Performans, belge sürümleri ve karar politikası',data.citation_diagnostics]]){
-                    const details=document.createElement('details'),summary=document.createElement('summary'),pre=document.createElement('pre');summary.textContent=label;pre.textContent=JSON.stringify(value,null,2);details.append(summary,pre);card.append(details);
+                    const details=document.createElement('details'),summary=document.createElement('summary'),pre=document.createElement('pre');summary.textContent=t(label);pre.textContent=JSON.stringify(value,null,2);details.append(summary,pre);card.append(details);
                 }
-                const controls=document.createElement('details'),summary=document.createElement('summary');summary.textContent='Kapsam ve tablo anotasyonlarıyla yeniden kontrol';controls.append(summary);
-                const description=document.createElement('p');description.textContent='Kaynak metni ve PDF değiştirilemez. Yalnız mevcut kaynakların scope/facts/tables anotasyonları ile kayıt anotasyonları girilir. Alanlar ve koordinatlar motor tarafından yeniden kontrol edilir.';controls.append(description);
-                const input=document.createElement('textarea');input.rows=6;input.setAttribute('aria-label','Kaynak ve iddia anotasyonları JSON');input.value=JSON.stringify({sources:{},annotations:{}},null,2);controls.append(input);
-                const date=document.createElement('input');date.type='date';date.setAttribute('aria-label','Esas alınacak tarih');controls.append(date);
-                const apply=document.createElement('button');apply.type='button';apply.textContent='Anotasyonları doğrula ve yeniden kontrol et';
+                const controls=document.createElement('details'),summary=document.createElement('summary');summary.textContent=t('Kapsam ve tablo anotasyonlarıyla yeniden kontrol');controls.append(summary);
+                const description=document.createElement('p');description.textContent=t('Kaynak metni ve PDF değiştirilemez. Yalnız mevcut kaynakların scope/facts/tables anotasyonları ile kayıt anotasyonları girilir. Alanlar ve koordinatlar motor tarafından yeniden kontrol edilir.');controls.append(description);
+                const input=document.createElement('textarea');input.rows=6;input.setAttribute('aria-label',t('Kaynak ve iddia anotasyonları JSON'));input.value=JSON.stringify({sources:{},annotations:{}},null,2);controls.append(input);
+                const date=document.createElement('input');date.type='date';date.setAttribute('aria-label',t('Esas alınacak tarih'));controls.append(date);
+                const apply=document.createElement('button');apply.type='button';apply.textContent=t('Anotasyonları doğrula ve yeniden kontrol et');
                 const error=document.createElement('p');error.setAttribute('role','status');
-                apply.addEventListener('click',()=>{try{const annotations=JSON.parse(input.value);window.dispatchEvent(new CustomEvent('apple-citation-reverify',{detail:{request_id:data.id,annotations,as_of:date.value || null}}));error.textContent='Yeniden kontrol istendi.';}catch(e){error.textContent='Geçerli JSON girin: '+e.message;}});
+                apply.addEventListener('click',()=>{try{const annotations=JSON.parse(input.value);window.dispatchEvent(new CustomEvent('apple-citation-reverify',{detail:{request_id:data.id,annotations,as_of:date.value || null}}));error.textContent=t('Yeniden kontrol istendi.');}catch(e){error.textContent=t('Geçerli JSON girin: ')+e.message;}});
                 controls.append(apply,error);card.append(controls);panel.append(card);
             };
 
@@ -7077,17 +7195,25 @@ button.gonder-butonu {
                 if(!report)return '';
                 const reasons={parent_not_cited:'kullanılmayan parent',answer_anchor_missing:'cevap metni eşleşmedi',answer_anchor_ambiguous:'cevapta tekrar eden ifade',table_row_not_unique:'tablo satırı belirsiz',table_identity_mismatch:'tablo kimliği uyuşmadı',field_value_mismatch:'alan/değer uyuşmadı',quote_location_unresolved:'alıntı konumu belirsiz',value_or_condition_conflict:'değer/koşul uyuşmadı',subclaim_value_conflict:'alt iddia uyuşmadı',document_unavailable:'belge kullanılamıyor',document_changed:'belge değişti'};
                 const fallbackNames={no_evidence:'Alan/metin kanıtı bulunamadı',ambiguous_location:'Birden fazla kanıt konumu',location_unresolved:'PDF konumu doğrulanamadı'};
-                const fallback=Object.entries(report.fallback_rejected || {}).filter(([,count])=>count>0).map(([reason,count])=>`${fallbackNames[reason] || reason}: ${count}`);
-                return `Kütüphane: ${report.library_version || 'bilinmiyor'} · Atıf kaydı: ${report.received} · Bağlanan: ${report.linked}${report.exact ? ' · Doğrudan eşleşme: '+report.exact : ''}${!report.metadata_present ? ' · Model cümle kaynak kaydı döndürmedi' : ''}${Object.keys(report.rejected || {}).length ? ' · '+Object.entries(report.rejected).map(([reason,count])=>`${reasons[reason] || 'geçersiz kayıt'}: ${count}`).join(' · ') : ''}${fallback.length ? ' · '+fallback.join(' · ') : ''}`;
+                const metrics=[`${t('Kütüphane')}: ${report.library_version || t('bilinmiyor')}`,`${t('Atıf kaydı')}: ${report.received}`,`${t('Bağlanan')}: ${report.linked}`];
+                if(report.exact)metrics.push(`${t('Doğrudan eşleşme')}: ${report.exact}`);
+                if(!report.metadata_present)metrics.push(t('Model cümle kaynak kaydı döndürmedi'));
+                for(const [reason,count] of Object.entries(report.rejected || {}))metrics.push(`${t(reasons[reason] || 'geçersiz kayıt')}: ${count}`);
+                for(const [reason,count] of Object.entries(report.fallback_rejected || {}))if(count>0)metrics.push(`${t(fallbackNames[reason] || reason)}: ${count}`);
+                return metrics.join(' · ');
             };
             const renderSourceCoverage=()=>{
                 const panel=$('#apple-telemetry');if(!panel)return;
                 let card=$('#apple-source-coverage');
                 if(!card){
-                    card=document.createElement('section');card.id='apple-source-coverage';card.setAttribute('aria-label','Kaynak kapsaması');
-                    card.innerHTML='<h4>Kaynak kapsaması</h4><strong role="status" aria-live="polite"></strong><progress hidden aria-label="Kaynakla eşleşen cümleler"></progress><small>Paragraf, liste ve tablo cümlelerindeki atıf eşleşmeleri sayılır; kod ve başlıklar hariçtir. Bu bir doğruluk veya güven skoru değildir.</small>';
+                    card=document.createElement('section');card.id='apple-source-coverage';
+                    card.innerHTML='<h4></h4><strong role="status" aria-live="polite"></strong><progress hidden></progress><small></small>';
                     panel.append(card);
                 }
+                const title=t('Kaynak kapsaması');
+                if(card.getAttribute('aria-label')!==title)card.setAttribute('aria-label',title);
+                putText($('h4',card),title);
+                putText($('small',card),t('Paragraf, liste ve tablo cümlelerindeki atıf eşleşmeleri sayılır; kod ve başlıklar hariçtir. Bu bir doğruluk veya güven skoru değildir.'));
                 const data=ui.request,coverage=data?.phase==='complete' ? sourceCoverage.get(data.id) : null;
                 let diagnostic=$('.ai-citation-diagnostic',card);
                 if(!diagnostic){diagnostic=document.createElement('p');diagnostic.className='ai-citation-diagnostic ai-source-note';card.append(diagnostic);}
@@ -7095,11 +7221,15 @@ button.gonder-butonu {
                 const report=data?.citation_diagnostics;
                 diagnostic.hidden=!(data?.phase==='complete' && report);
                 putText(diagnostic,citationDiagnosticText(report)+(coverage?.anchors ? ' · UI ('+data.id+'): '+Object.entries(coverage.anchors).filter(([,n])=>n).map(([key,n])=>key+': '+n).join(' · ') : ''));
-                const label=coverage ? coverage.total ? `${coverage.total} cümlenin ${coverage.covered}'si kaynağa bağlı` : 'Ölçülebilecek cümle bulunamadı.' : ['complete','finalizing'].includes(data?.phase) ? 'Cümle eşleşmeleri hazırlanıyor…' : isBusyPhase(data?.phase) ? 'Yanıt tamamlanınca hesaplanır.' : data?.phase==='cancelled' || data?.phase==='error' ? 'Tamamlanmayan yanıtta kapsama hesaplanmadı.' : 'Henüz tamamlanmış yanıt yok.';
+                const label=coverage ? coverage.total
+                    ? (preferences.language==='en' ? `${coverage.covered} of ${coverage.total} sentences linked to sources` : `${coverage.total} cümlenin ${coverage.covered}'si kaynağa bağlı`)
+                    : 'Ölçülebilecek cümle bulunamadı.' : ['complete','finalizing'].includes(data?.phase) ? 'Cümle eşleşmeleri hazırlanıyor…' : isBusyPhase(data?.phase) ? 'Yanıt tamamlanınca hesaplanır.' : data?.phase==='cancelled' || data?.phase==='error' ? 'Tamamlanmayan yanıtta kapsama hesaplanmadı.' : 'Henüz tamamlanmış yanıt yok.';
                 const engineCounts=data?.citation_report?.coverage_counts;
-                putText($('strong',card),engineCounts ? Object.entries(engineCounts).map(([status,n])=>`${n} ${citationStatus(status)}`).join(' · ') || 'Değerlendirilecek metin yok.' : label);
+                putText($('strong',card),engineCounts ? Object.entries(engineCounts).map(([status,n])=>`${n} ${citationStatus(status)}`).join(' · ') || t('Değerlendirilecek metin yok.') : t(label));
                 putData(card,'requestId',data?.id || '');putData(card,'total',coverage?.total ?? '');putData(card,'covered',coverage?.covered ?? '');
                 const meter=$('progress',card),hidden=!coverage?.total;
+                const meterLabel=t('Kaynakla eşleşen cümleler');
+                if(meter.getAttribute('aria-label')!==meterLabel)meter.setAttribute('aria-label',meterLabel);
                 if(meter.hidden!==hidden)meter.hidden=hidden;
                 if(coverage?.total){if(meter.max!==coverage.total)meter.max=coverage.total;if(meter.value!==coverage.covered)meter.value=coverage.covered;}
             };
@@ -7288,7 +7418,7 @@ button.gonder-butonu {
                 const view=pdfView,revision=++pdfRevision,viewer=$('.ai-pdf-viewer',sourceSheet);
                 if(parent?.document_id && parent.document_id!==view.document.id){
                     const selected=(view.data.documents || []).find(document=>document.id===parent.document_id);
-                    if(!selected){putText($('.ai-pdf-status',viewer),'Bu kaynağın PDF tanımı artık kullanılamıyor.');return;}
+                    if(!selected){putText($('.ai-pdf-status',viewer),t('Bu kaynağın PDF tanımı artık kullanılamıyor.'));return;}
                     view.document=selected;
                     putText($('.ai-pdf-viewer-head strong',viewer),selected.name);
                     $('.ai-document-map',viewer)?.remove();mountDocumentNavigator(viewer,{...view.data,document:selected});
@@ -7301,7 +7431,7 @@ button.gonder-butonu {
                     quote=span?.quote || '';context=span?.context || '';autoPage=false;
                 }
                 view.page=page;view.parent=parent;view.quote=quote;view.context=context;view.section=section?.id || null;
-                viewer.dataset.loading='true';viewer.setAttribute('aria-busy','true');putText(status,'Sayfa yükleniyor…');
+                viewer.dataset.loading='true';viewer.setAttribute('aria-busy','true');putText(status,t('Sayfa yükleniyor…'));
                 $('.ai-pdf-stage',viewer).hidden=true;marks.replaceChildren();
                 try {
                     const result=await requestPdfPage({document_id:view.document.id,page,parent_id:parent?.parent_id,quote,context,auto_page:autoPage,location_id:view.locationId});
@@ -7366,7 +7496,7 @@ button.gonder-butonu {
                 search.addEventListener('input',()=>{
                     const query=search.value.trim().toLocaleLowerCase('tr');let count=0;
                     for(const button of $$('.ai-section-button',nav)){button.hidden=!$('.ai-section-title',button).textContent.toLocaleLowerCase('tr').includes(query);if(!button.hidden)count++;}
-                    if(!count)note.textContent='Bu aramayla eşleşen bölüm bulunamadı.';
+                    if(!count)note.textContent=t('Bu aramayla eşleşen bölüm bulunamadı.');
                     else note.textContent=(entries[0]?.origin==='bookmark' ? 'PDF yer imleri' : 'PDF metninden çıkarılan başlıklar')+' · Mavi nokta: yanıtta kullanılan bölüm.';
                 });
                 $('.ai-pdf-viewer-head',viewer).after(map);updateDocumentNavigator();
@@ -7388,7 +7518,7 @@ button.gonder-butonu {
                 $('.ai-pdf-next',viewer).addEventListener('click',()=>renderPdfPage({page:Math.min(pdfView.document.pages,pdfView.page+1),parent:pdfView.parent,quote:pdfView.quote,context:pdfView.context,spans:pdfView.spans,locationId:pdfView.locationId}));
                 for(const card of $$('details[data-source-key]',body)) {
                     const source=(data.sources || []).find(item=>citationSourceKey(item)===card.dataset.sourceKey);
-                    const button=document.createElement('button');button.type='button';button.className='ai-pdf-open-passage';button.textContent='PDF sayfasında göster';
+                    const button=document.createElement('button');button.type='button';button.className='ai-pdf-open-passage';button.textContent=t('PDF sayfasında göster');
                     button.addEventListener('click',()=>renderPdfPage({page:source.pages?.[0] || 1,parent:source,quote:source.passage || '',autoPage:true}));card.append(button);
                     for(const section of $$('.ai-source-passage section',card)) {
                         const page=source.segments?.[$$('.ai-source-passage section',card).indexOf(section)]?.page;
@@ -7450,10 +7580,11 @@ button.gonder-butonu {
                 sourceSheet.dataset.reducedMotion=String(reducedMotion.matches);
                 const body=$('.ai-sheet-body',sourceSheet);body.replaceChildren();body.scrollTop=0;clearPassageHighlight();
                 if(!origin?.matches?.('.ai-inline-citation,.ai-linked-citation')) clearSentenceHighlight();
-                $('#ai-source-title',sourceSheet).textContent=String(data.id).startsWith('document-') ? 'Belge' : 'Kaynaklar';
+                $('#ai-source-title',sourceSheet).textContent=t(String(data.id).startsWith('document-') ? 'Belge' : 'Kaynaklar');
+                $('.ai-sheet-close',sourceSheet).setAttribute('aria-label',t('Kaynakları kapat'));
                 sourceSheet.dataset.requestId=data.id;
                 const note=document.createElement('p');note.className='ai-source-note';
-                note.textContent=data.phase==='finalizing' ? 'İncelenen kaynaklar · CitationEngine doğrulaması sürüyor. Bu pasajların cevabı desteklediği henüz doğrulanmadı.' : data.source_kind==='retrieved' ? 'Bu yanıtta kullanılan PDF pasajları bildirilmedi. Varsa doğrulanmış web kaynakları aşağıda gösterilir.' : 'CitationEngine tarafından konumu doğrulanan PDF alıntıları ve API tarafından iletilen gerçek web bağlantıları. Anlam desteği her alıntıda ayrıca belirtilir.';
+                note.textContent=t(data.phase==='finalizing' ? 'İncelenen kaynaklar · CitationEngine doğrulaması sürüyor. Bu pasajların cevabı desteklediği henüz doğrulanmadı.' : data.source_kind==='retrieved' ? 'Bu yanıtta kullanılan PDF pasajları bildirilmedi. Varsa doğrulanmış web kaynakları aşağıda gösterilir.' : 'CitationEngine tarafından konumu doğrulanan PDF alıntıları ve API tarafından iletilen gerçek web bağlantıları. Anlam desteği her alıntıda ayrıca belirtilir.');
                 body.append(note);
                 for (const source of data.sources || []) {
                     if (source.kind==='web') {
@@ -7464,25 +7595,25 @@ button.gonder-butonu {
                     } else if (source.kind==='pdf' && (data.phase==='finalizing' || (source.role==='cited' && data.source_kind!=='retrieved'))) {
                         const card=document.createElement('details');card.className='ai-source-card';card.dataset.sourceKey=citationSourceKey(source);
                         const summary=document.createElement('summary');summary.textContent=source.title;
-                        const small=document.createElement('small');small.textContent=source.pages?.length ? `Sayfa ${source.pages.join(', ')} · Pasaj ${source.parent_id}` : `Pasaj ${source.parent_id} · Sayfa bilgisi yok`;summary.append(small);card.append(summary);
+                        const small=document.createElement('small');small.textContent=source.pages?.length ? `${t('Sayfa')} ${source.pages.join(', ')} · ${t('Pasaj')} ${source.parent_id}` : `${t('Pasaj')} ${source.parent_id} · ${t('Sayfa bilgisi yok')}`;summary.append(small);card.append(summary);
                         const passage=document.createElement('div');passage.className='ai-source-passage';
                         const segments=source.segments?.length ? source.segments : [{text:source.passage || '',page:null}];
                         for(const segment of segments) {
                             const section=document.createElement('section');section.dataset.page=segment.page || '';
-                            const caption=document.createElement('small');caption.textContent=segment.page ? `Sayfa ${segment.page}` : 'İlgili pasaj';
+                            const caption=document.createElement('small');caption.textContent=segment.page ? `${t('Sayfa')} ${segment.page}` : t('İlgili pasaj');
                             const paragraph=document.createElement('p');paragraph.textContent=segment.text || '';section.append(caption,paragraph);passage.append(section);
                         }
                         card.append(passage);
                         for(const citation of data.sentence_citations || []){
                             if(citation.source_id!==source.source_id)continue;
                             const block=document.createElement('blockquote');block.textContent=citation.quote;
-                            const label=document.createElement('small');label.textContent=(citation.support_verdict==='contradicts'?'Kaynakla uyuşmuyor':citation.verified?'Metin/alan desteği doğrulandı':'Alıntı bulundu · anlam eşlemesi doğrulanmadı')+' · '+(citation.supports || citation.answer);card.append(label,block);
+                            const label=document.createElement('small');label.textContent=t(citation.support_verdict==='contradicts'?'Kaynakla uyuşmuyor':citation.verified?'Metin/alan desteği doğrulandı':'Alıntı bulundu · anlam eşlemesi doğrulanmadı')+' · '+(citation.supports || citation.answer);card.append(label,block);
                         }
                         body.append(card);
                     }
                 }
                 if (usedWebSearch(data) && !(data.sources || []).some(s=>s.kind==='web')) {
-                    const note=document.createElement('p');note.className='ai-source-note';note.textContent='Web araması yapıldı; API bu yanıt için kaynak bağlantısı iletmedi.';body.append(note);
+                    const note=document.createElement('p');note.className='ai-source-note';note.textContent=t('Web araması yapıldı; API bu yanıt için kaynak bağlantısı iletmedi.');body.append(note);
                 }
                 if (!sourceSheet.open) {
                     if(window.matchMedia('(max-width:900px)').matches) sourceSheet.showModal();else sourceSheet.show();
@@ -7752,11 +7883,8 @@ button.gonder-butonu {
                 putText($('strong',heading),doc.available && doc.name ? t('hakkında ne öğrenmek istersiniz?') : t(doc.title));
                 const prompts=$('.apple-example-prompts',empty);
                 if(prompts) {
-                    const choices = preferences.language==='en' && doc.available ? [
-                        {label:'Summarize this PDF',prompt:'Summarize this PDF and cite the main points.'},
-                        {label:'What are the key details?',prompt:'What are the key details in this PDF?'}
-                    ] : doc.prompts;
-                    prompts.replaceChildren(...choices.map(item=>{
+                    prompts.replaceChildren(...doc.prompts.map(choice=>{
+                        const item=preferences.language==='en' && choice.en ? choice.en : choice;
                         const button=document.createElement('button');button.type='button';button.className='apple-example-chip';button.textContent=t(item.label);
                         button.dataset.prompt=item.prompt || '';button.dataset.emptyAction=item.action || '';
                         return button;
@@ -8140,7 +8268,7 @@ button.gonder-butonu {
                 const picture=$('img',card);
                 if(picture.getAttribute('src')!==photoUi.url)picture.src=photoUi.url;
                 putText($('strong',card),photoUi.file.name);
-                putText($('small',card),photoUi.error || (photoUi.pending ? 'Fotoğraf yükleniyor…' : 'Mesajla birlikte gönderilecek'));
+                putText($('small',card),t(photoUi.error || (photoUi.pending ? 'Fotoğraf yükleniyor…' : 'Mesajla birlikte gönderilecek')));
                 if($('button',card).disabled!==photoUi.pending)$('button',card).disabled=photoUi.pending;
                 putData(card,'ready',photoUi.ready);
                 putData(card,'error',Boolean(photoUi.error));
@@ -8735,6 +8863,7 @@ button.gonder-butonu {
             document.addEventListener('change', scheduleRefresh);
             window.addEventListener('research-language-change', () => {
                 ui.telemetryKey = '';
+                setUiPhase(ui.phase);
                 for(const row of $$('#apple-chat .bot-row')) {
                     if(ui.answers.has(Number(row.dataset.assistantIndex))) sourceDirtyRows.add(row);
                 }
