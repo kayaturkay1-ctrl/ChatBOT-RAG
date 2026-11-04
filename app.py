@@ -21,7 +21,7 @@ from frontend import component_directory, startup_screen
 ROOT = Path(__file__).resolve().parent
 # Üç dosya birlikte güncellenmelidir: yeni runtime fark protokolü eski JS ile karıştırılmamalı.
 # Şema anahtarı, hot-reload sırasında eski Session/component nesnesinin tekrar kullanılmasını önler.
-SESSION_SCHEMA_VERSION = "2026-09-28-citation-engine-v040-v25"
+SESSION_SCHEMA_VERSION = "2026-11-04-luna6-language-web"
 
 
 @st.cache_resource
@@ -62,6 +62,7 @@ def receive_command(command=None):
         session.dispatch(command)
         st.session_state["_last_research_command"] = command.get("id")
         if command.get("action") == "open_pdf_upload" and (session.error or {}).get("id") != command.get("id"):
+            st.session_state["_pdf_dialog_language"] = "en" if command.get("language") == "en" else "tr"
             st.session_state["_pdf_dialog_pending"] = True
 
 
@@ -69,31 +70,38 @@ def dismiss_pdf_upload():
     st.session_state["_pdf_dialog_open"] = False
 
 
-@st.dialog("Ortak PDF koleksiyonu yükle", width="medium", on_dismiss=dismiss_pdf_upload)
 def pdf_upload_dialog():
+    english = st.session_state.get("_pdf_dialog_language") == "en"
+    def label(turkish, translation):
+        return translation if english else turkish
+
     session = st.session_state.research_session
     shared = session.knowledge.snapshot_for(session)
-    st.caption("Seçili PDF’ler birlikte sorgulanır; bütün kullanıcıların ortak belge koleksiyonunu günceller. En fazla 8 PDF, dosya başına 20 MB, toplam 80 MB.")
+    st.caption(label(
+        "Seçili PDF’ler ortak belge koleksiyonunu günceller. En fazla 8 PDF, dosya başına 20 MB, toplam 80 MB.",
+        "The selected PDFs update the shared collection. Up to 8 PDFs, 20 MB per file and 80 MB in total."))
     info = shared["embedding_engine"]
     st.caption(f"E5: {info['backend'].upper()} / {info['device'].upper()} · {info['threads']} thread · {info['file']}")
     epoch = st.session_state.get("_pdf_upload_epoch", 0)
-    uploaded = st.file_uploader("PDF seç veya buraya sürükle", type=["pdf"],
+    uploaded = st.file_uploader(label("PDF seç veya buraya sürükle", "Choose or drop PDFs"), type=["pdf"],
                                 max_upload_size=20, accept_multiple_files=True, key=f"native-pdf-{epoch}",
                                 disabled=bool(shared["busy"] or session.busy or not shared["storage_ready"]))
     profile = (shared.get("ingestion") or {}).get("profile")
-    with st.expander("Açılış süreleri"):
+    with st.expander(label("Açılış süreleri", "Startup timing")):
         st.json({"startup": shared["startup_profile"], "model": shared["model_loading"],
                  "app_initialization_seconds": st.session_state.get("_app_initialization_seconds"),
                  "post_script_gc": st.get_option("runner.postScriptGC"),
                  "refresh_seconds": STUDIO_REFRESH_SECONDS})
     if profile:
-        with st.expander("Son PDF işleminin süreleri"):
+        with st.expander(label("Son PDF işleminin süreleri", "Latest PDF processing timings")):
             st.json(profile)
     store = session.knowledge.store
     if store and store._path("default").is_file():
-        with st.expander("Varsayılan PDF'nin sonraki Cloud açılışlarını hızlandır"):
-            st.caption("Hazır indeksi indirip GitHub'da default.pdf ile aynı klasöre default.index.zip adıyla ekle. Aynı PDF ve model kullanıldığında tekrar vektörlenmez.")
-            st.download_button("Varsayılan PDF hazır indeksini indir", data=store.export_default,
+        with st.expander(label("Varsayılan PDF indeksini kaydet", "Save the default PDF index")):
+            st.caption(label(
+                "Hazır indeksi default.pdf ile aynı klasöre default.index.zip adıyla ekle.",
+                "Save default.index.zip next to default.pdf to reuse the index on startup."))
+            st.download_button(label("Varsayılan PDF indeksini indir", "Download the default PDF index"), data=store.export_default,
                                file_name="default.index.zip", mime="application/zip", on_click="ignore")
     if uploaded:
         try:
@@ -211,7 +219,9 @@ def main():
 
     studio()
     if st.session_state.get("_pdf_dialog_open"):
-        pdf_upload_dialog()
+        title = ("Upload a shared PDF collection" if st.session_state.get("_pdf_dialog_language") == "en"
+                 else "Ortak PDF koleksiyonu yükle")
+        st.dialog(title, width="medium", on_dismiss=dismiss_pdf_upload)(pdf_upload_dialog)()
 
 
 if __name__ == "__main__":
