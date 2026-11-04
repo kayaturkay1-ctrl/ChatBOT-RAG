@@ -1,13 +1,23 @@
 """Mevcut HTML/CSS/JS tasarımı tek Python dosyasında saklanır."""
-import hashlib,os,tempfile
+import hashlib,json,os,re,tempfile
 from pathlib import Path
 # JavaScript açıklamaları ilgili kodun yanındadır: D26–D34, D37, D39–D41, D44–D54.
 # CSS tasarımı korundu; animasyon/GPU etkisi gerçek tarayıcı profilinde ayrıca ölçülmelidir.
 CITATION_UI_SCHEMA_VERSION = 3
-ASSETS = {
-'preferences.js': r"""(() => {
-    'use strict';
-    const strings = {
+UI_STRINGS = {
+    "Citation Engine wheel dosyasını RAG projesinin klasörüne koyun.": "Place the Citation Engine wheel in the RAG project folder.",
+    "Citation arayüzü sürümü uyuşmuyor. engine.py ve frontend.py dosyalarını aynı paketten birlikte güncelleyin.": "Citation UI version mismatch. Update engine.py and frontend.py together from the same package.",
+    "E5_BACKEND torch veya onnx olmalıdır.": "E5_BACKEND must be torch or onnx.",
+    "Geçersiz E5_DTYPE.": "Invalid E5_DTYPE.",
+    "Bu ONNX profili CPU içindir; CUDA için E5_BACKEND=torch seçin.": "This ONNX profile uses the CPU. Set E5_BACKEND=torch for CUDA.",
+    "Parça boyutu pozitif, kesişim boyuttan küçük olmalıdır.": "Chunk size must be positive and overlap must be smaller than the chunk size.",
+    "ONNX için desteklenmeyen encode ayarları": "Unsupported ONNX encoding options",
+    "Yarım hassasiyet için CUDA kullanın; CPU için ONNX seçin.": "Use CUDA for half precision or ONNX for CPU execution.",
+    "E5 model boyutu kayıtlı model tanımıyla uyuşmuyor.": "The E5 model dimension does not match the saved model specification.",
+    "Embedding çıktısının boyutu geçersiz.": "Invalid embedding output dimensions.",
+    "Kaynak simgeleri": "Citation markers",
+    "uygun kayıt": "eligible records",
+    "simge": "markers",
     "Akıllı Asistan": "Research Assistant",
     "Arayüz modu": "Interface mode",
     "Bekliyor": "Waiting",
@@ -273,8 +283,211 @@ ASSETS = {
     "Bu ifade için kaynak adayı bulunamadı": "No citation candidate for this claim",
     "Alıntının PDF konumu belirlenemedi": "The PDF location could not be verified",
     "Alıntının koşulu cevapta eksik": "The answer omits a condition in the quote",
-    "Değer veya koşul uyuşmuyor": "Value or condition mismatch"
-};
+    "Değer veya koşul uyuşmuyor": "Value or condition mismatch",
+    "Türkçe": "Turkish",
+    "Gönderilen fotoğraf": "Attached image",
+    "Seçilen fotoğraf": "Selected image",
+    "Mesajı gönder": "Send message",
+    "Yanıtı durdur": "Stop response",
+    "Tekrar deneyebilirsiniz": "You can try again",
+    "Güncellenemedi": "Update failed",
+    "Arama bağlamı güncellendi": "Search context updated",
+    "Belge işleniyor…": "Processing document…",
+    "PDF içinde aranıyor": "Searching the PDF",
+    "PDF incelendi": "PDF searched",
+    "ilgili parent": "relevant parents",
+    "Reasoning kapalı": "Reasoning off",
+    "Düşük reasoning": "Low reasoning",
+    "Orta reasoning": "Medium reasoning",
+    "Yüksek reasoning": "High reasoning",
+    "Çok yüksek reasoning": "Very high reasoning",
+    "Maksimum reasoning": "Maximum reasoning",
+    "✍️ **Cevap hazırlanıyor...**": "✍️ **Preparing the answer…**",
+    "İlgili alıntı vurgulandı": "Relevant quote highlighted",
+    "İlgili PDF pasajı vurgulandı; tam cümle eşleşmesi yok": "Relevant PDF passage highlighted; no exact sentence match",
+    "Bu atfın kesin konumu doğrulanamadı; yanıltıcı vurgu yapılmadı": "The exact citation location could not be verified; no highlight was applied",
+    "Gerçek PDF sayfası": "Original PDF page",
+    "Yanıtta kullanılan bölüm": "Section used in the answer",
+    "Bölüm bul": "Find a section",
+    "Belge bölümlerinde ara": "Search document sections",
+    "PDF bölümleri": "PDF sections",
+    "PDF yer imleri": "PDF bookmarks",
+    "PDF metninden çıkarılan başlıklar": "Headings extracted from the PDF",
+    "Mavi nokta: yanıtta kullanılan bölüm.": "Blue dot: section used in the answer.",
+    "Bu PDF’de bölüm başlığı bulunamadı. Sayfa oklarıyla gezinebilirsiniz.": "No section headings were found. Use the page arrows to navigate.",
+    "PDF sayfa görünümü": "PDF page view",
+    "PDF sayfaları": "PDF pages",
+    "Önceki sayfa": "Previous page",
+    "Sonraki sayfa": "Next page",
+    "Belge haritası": "Document outline",
+    "bölüm": "sections",
+    "s.": "p.",
+    "PDF pasajı": "PDF passages",
+    "web kaynağı": "web sources",
+    "▤ Kaynaklar": "▤ Sources",
+    "▤ İncelenen kaynaklar · Doğrulama sürüyor": "▤ Sources under review · Verification in progress",
+    "Web araması kullanıldı": "Web search used",
+    "Kaynak panelinde aç: ": "Open in sources: ",
+    "Alıntı PDF’de bulundu · anlam eşlemesi doğrulanmadı": "Quote located in PDF · support unverified",
+    "PDF belgesini aç": "Open PDF document",
+    "PDF'yi kaldır": "Remove PDF",
+    "PDF seçildi": "PDF selected",
+    "· Veritabanı": "· Database",
+    "Inspector’ı kapat": "Close inspector",
+    "Inspector’ı aç": "Open inspector",
+    "Fotoğraf ekle": "Attach image",
+    "PDF ekle / değiştir": "Add / change PDF",
+    "Fotoğraf veya PDF ekle": "Attach an image or PDF",
+    "Model seçimi": "Model selection",
+    "Ayarları kapat": "Close settings",
+    "Ayarları aç": "Open settings",
+    "Belge referansı eşleşmedi.": "Document reference mismatch.",
+    "Arayüz güncellenemedi": "Could not update the interface",
+    "Sunucu yanıtı gecikti. Gönderim durumu kontrol ediliyor.": "The server response is delayed. Checking submission status.",
+    "Sayfa isteği yenilendi.": "Page request replaced.",
+    "Sayfa yüklenemedi. Yeniden deneyebilirsiniz.": "Could not load the page. Try again.",
+    "PDF görüntüleme bağlantısı hazır değil.": "The PDF viewer connection is not ready.",
+    "Kaynak aramasının işlem sınırına ulaşıldı": "Source search reached its processing limit",
+    "Belge aramasının kapsam sınırına ulaşıldı": "Document search reached its scope limit",
+    "Yerel kaynak araması tamamlanamadı": "Local source search could not finish",
+    "Kontrol edilecek yetkili kaynak yok": "No authorized sources to verify",
+    "Birden fazla olası PDF konumu var": "Multiple possible PDF locations",
+    "Kaynak bu istek için yetkili değil": "The source is not authorized for this request",
+    "Pasaj kimliği birden fazla belgeye ait": "The passage ID belongs to multiple documents",
+    "Alıntıda bu koşulun desteği belirlenemedi": "The quote does not establish support for this condition",
+    "PDF bağlamı bu ifadeyi reddediyor": "The PDF context contradicts this claim",
+    "Kaynak belge değişti": "The source document changed",
+    "Kaynak belge artık kullanılamıyor": "The source document is no longer available",
+    "Kişi veya kurum kapsamı uyuşmuyor": "Person or organization scope mismatch",
+    "Kaynağın geçerlilik dönemi bilinmiyor": "The source validity period is unknown",
+    "Model kaynak kaydı üretmedi": "The model returned no citation record",
+    "Doğrulama süre sınırına ulaştı": "Verification timed out",
+    "Doğrulama kapasitesi dolu": "Verification capacity is full",
+    "Doğrulama girdisi işlenemedi": "The verification input could not be processed",
+    "PDF içinde işlenebilir metin bulunamadı.": "No extractable text was found in the PDF.",
+    "Fotoğraf bulunamadı veya 20 MB sınırını aşıyor.": "The image is missing or exceeds 20 MB.",
+    "Yanıt durduruldu.": "Response stopped.",
+    "Model henüz başlatılmadı.": "The model has not started yet.",
+    "Bilinmeyen işlem.": "Unknown action.",
+    "PDF işlemi iptal edildi.": "PDF processing cancelled.",
+    "Fotoğraf okunamadı. Geçerli bir JPG, PNG veya WebP seçin.": "Could not read the image. Select a valid JPG, PNG or WebP.",
+    "Hafıza özeti tamamlanamadı.": "The memory summary could not be completed.",
+    "Hafıza özeti geçersiz.": "The memory summary is invalid.",
+    "Örnek soru hazırlama iptal edildi.": "Suggested question preparation cancelled.",
+    "PDF açılamadı veya parola gerekiyor.": "The PDF could not be opened or requires a password.",
+    "Geçersiz görüntüleme isteği.": "Invalid viewer request.",
+    "Bu belgenin görüntüsü artık kullanılabilir değil; kaynak pasajı aşağıda korunuyor.": "The document preview is no longer available; the source passage is preserved below.",
+    "Belge değişmiş. Yanlış bir sayfa göstermemek için görüntüleme durduruldu.": "The document changed. The preview was stopped to avoid showing the wrong page.",
+    "Geçersiz sayfa numarası.": "Invalid page number.",
+    "İşlem iptal edildi.": "Operation cancelled.",
+    "E5 modeli yüklenemedi": "Could not load the E5 model",
+    "Geçersiz indeks alanı.": "Invalid index scope.",
+    "İndeks boyut sınırını aşıyor; belgeyi bölün.": "The index exceeds the size limit. Split the document.",
+    "En fazla 8 PDF ve toplam 80 MB seçin.": "Select up to 8 PDFs with a combined size of 80 MB or less.",
+    "Varsayılan PDF eklenmedi. Sunucuya default.pdf dosyasını koyun.": "No default PDF is configured. Add default.pdf to the server.",
+    "Varsayılan PDF eklenmedi.": "No default PDF is configured.",
+    "Oturum kapatıldı.": "Session closed.",
+    "Ortak PDF güncellemesinin tamamlanmasını bekleyin.": "Wait for the shared PDF update to finish.",
+    "Ortak PDF indeksi hazırlanıyor; lütfen bekleyin.": "The shared PDF index is being prepared. Please wait.",
+    "Bu cevabın yeniden kontrol girdisi artık bellekte değil.": "The verification input for this answer is no longer in memory.",
+    "Geçersiz veya fazla büyük anotasyon girdisi.": "Invalid or oversized annotation input.",
+    "sources ve annotations nesne olmalıdır.": "sources and annotations must be objects.",
+    "Bu cevabın dışında bir kaynağa anotasyon verilemez.": "Annotations can only refer to sources for this answer.",
+    "20 MB veya daha küçük bir PDF seçin.": "Select a PDF of 20 MB or less.",
+    "Bağlantı, yanıtın tamamlandığı doğrulanmadan kapandı. İsteği yeniden gönderebilirsiniz.": "The connection closed before the response was confirmed complete. You can retry.",
+    "Model boş yanıt döndürdü. İsteği yeniden gönderebilirsiniz.": "The model returned an empty response. You can retry.",
+    "E5 modeli hazır.": "The E5 model is ready.",
+    "E5 modeli yüklenemedi.": "Could not load the E5 model.",
+    "E5 modeli hazırlanamadı": "Could not prepare the E5 model",
+    "İndeks kaydı bozuk.": "The saved index is corrupt.",
+    "İndeks boyut sınırını aşıyor.": "The index exceeds the size limit.",
+    "İndeks bütünlük kontrolü başarısız.": "Index integrity check failed.",
+    "Önce varsayılan PDF'ye dönüp güncel modelle hazırlayın.": "Restore the default PDF and prepare it with the current model first.",
+    "Varsayılan PDF'nin hazır indeks kaydı bulunamadı.": "No prepared index was found for the default PDF.",
+    "Uygulama kapatıldı.": "The application was closed.",
+    "Ortak PDF güncellemesi zaten devam ediyor.": "A shared PDF update is already in progress.",
+    "Ortak indeks henüz hazırlanıyor; lütfen bekleyin.": "The shared index is still being prepared. Please wait.",
+    "PDF işlemi tamamlanmadan sona erdi.": "PDF processing ended before completion.",
+    "Geçersiz sayfa isteği.": "Invalid page request.",
+    "Dosya aktarımının tamamlanmasını bekleyin.": "Wait for the file transfer to finish.",
+    "Dosya en fazla 20 MB olmalıdır.": "The file must be 20 MB or smaller.",
+    "Yalnızca PDF yükleyebilirsiniz.": "Only PDF uploads are supported.",
+    "Dosya türü desteklenmiyor.": "Unsupported file type.",
+    "Önceki dosyanın yüklenmesini bekleyin.": "Wait for the previous upload to finish.",
+    "Geçersiz yükleme kimliği.": "Invalid upload ID.",
+    "Yükleme oturumu bulunamadı.": "Upload session not found.",
+    "Dosya parçası çok büyük.": "The file chunk is too large.",
+    "Dosya parçalarının sırası uyuşmuyor.": "File chunks arrived out of order.",
+    "Dosya yüklemesi eksik.": "The file upload is incomplete.",
+    "Kaynakta yalnız scope, facts ve tables değiştirilebilir.": "Only scope, facts and tables can be changed on a source.",
+    "Anotasyon bilinmeyen bir kayda ait.": "The annotation refers to an unknown record.",
+    "Tarih YYYY-MM-DD biçiminde olmalıdır.": "The date must use YYYY-MM-DD format.",
+    "JPG, PNG, WebP veya hareketsiz GIF seçin.": "Select a JPG, PNG, WebP or still GIF.",
+    "Hareketli görsel yerine tek bir fotoğraf seçin.": "Select a still image instead of an animation.",
+    "Fotoğraf 40 megapiksel sınırını aşıyor.": "The image exceeds the 40-megapixel limit.",
+    "Örnek sorular hazır; diske kaydedilemediği için sonraki açılışta yeniden hazırlanacak.": "Suggested questions are ready but could not be saved. They will be regenerated on the next launch.",
+    "PDF şifreli, boş veya sayfa sınırını aşıyor.": "The PDF is password-protected, empty or exceeds the page limit.",
+    "Koleksiyon toplam sayfa sınırını aşıyor.": "The collection exceeds the total page limit.",
+    "Koleksiyon metin veya parça sınırını aşıyor.": "The collection exceeds the text or chunk limit.",
+    "Koleksiyon indeksi uyuşmuyor.": "Collection index mismatch.",
+    "Koleksiyon manifesti geçersiz.": "Invalid collection manifest.",
+    "Koleksiyon arşivi geçersiz veya çok büyük.": "The collection archive is invalid or too large.",
+    "Koleksiyon dosya sırası geçersiz.": "Invalid collection file order.",
+    "Koleksiyon PDF adı geçersiz.": "Invalid collection PDF name.",
+    "Kayıtlı PDF adı geçersiz.": "Invalid saved PDF name.",
+    "Kayıtlı FAISS indeksi uyuşmuyor.": "Saved FAISS index mismatch.",
+    "Kayıtlı parent eşleşmeleri bozuk.": "The saved parent mappings are corrupt.",
+    "Kayıtlı PDF görünümü açılamadı.": "Could not open the saved PDF preview.",
+    "Hazır varsayılan indeks uyuşmadı; PDF yeniden hazırlanıyor.": "The prepared default index does not match. Rebuilding the PDF index.",
+    "Ortak kayıtlı indeks açılamadı; varsayılan PDF kullanılacak.": "Could not open the shared index. The default PDF will be used.",
+    "Kayıtlı indeks uyumsuz; varsayılan PDF kullanılacak.": "The saved index is incompatible. The default PDF will be used.",
+    "❌ Ortak indeks hazırlanamadı": "❌ Could not prepare the shared index",
+    "PDF aktarımı eksik.": "The PDF transfer is incomplete.",
+    "PDF boyutu uyuşmuyor.": "PDF size mismatch.",
+    "E5 yükleme işçisi başlatılamadı.": "Could not start the E5 loading worker.",
+    "PDF alındı; metin çıkarılıyor…": "PDF received. Extracting text…",
+    "Vektörler tamamlandı; arama indeksi oluşturuluyor…": "Embeddings complete. Building the search index…",
+    "Ortak PDF": "Shared PDF",
+    "PDF belgesi": "PDF document",
+    "Belge kontrol ediliyor": "Checking the document",
+    "Belge kontrol ediliyor…": "Checking the document…",
+    "PDF metni okunuyor": "Reading PDF text",
+    "Metinler vektörlere dönüştürülüyor": "Computing text embeddings",
+    "PDF önizlemesi hazırlanıyor": "Preparing the PDF preview",
+    "Kaynaklar düzenleniyor": "Preparing sources",
+    "Belge kaydediliyor": "Saving the document",
+    "PDF hazır": "PDF ready",
+    "Arama modeli hazırlanıyor": "Preparing the search model",
+    "Metinler hesaplamaya hazırlanıyor": "Preparing text for processing",
+    "Vektörleme sırası bekleniyor": "Waiting for embedding",
+    "Vektör modeli hazırlanıyor": "Preparing the embedding model",
+    "Bu belge ilk kez hazırlanıyor. İşlem bittiğinde sohbet otomatik açılacak.": "This document is being prepared for the first time. Chat will open automatically when it is ready.",
+    "Belgeniz ve arama motoru hazırlanıyor. Sohbet otomatik açılacak.": "Preparing your document and search engine. Chat will open automatically.",
+    "parça tamamlandı": "chunks completed",
+    "Tamamlanan PDF vektörleri": "Completed PDF embeddings",
+    "Sayaç, tamamlanan hesaplamalarla güncellenir.": "The count updates as processing completes.",
+    "İşlem devam ediyor": "Processing",
+    "Belge ve model hazır olduğunda buradan devam edeceksiniz.": "You can continue here when the document and model are ready.",
+    "PDF okuma": "Read PDF",
+    "Kaydetme": "Save",
+    "Arama modeli hazır": "Search model ready",
+    "PDF hazırlığı": "PDF preparation",
+    "AKILLI ASİSTAN": "RESEARCH ASSISTANT",
+    "Belgeniz hazırlanıyor": "Preparing your document",
+    "geçen süre": "elapsed time",
+    "İLK HAZIRLIK": "INITIAL PREPARATION",
+    "AÇILIŞ": "STARTUP",
+    "sayfa": "pages",
+    "Başka PDF yükle": "Upload another PDF",
+    "Model ve ortak PDF başlatılıyor…": "Starting the model and shared PDF…"
+}
+UI_PATTERNS = [['^PDF incelendi · (\\d+) ilgili parent · (.+)$', 'PDF searched · {0} relevant parents · {1}'], ['^Metin çıkarıldı: (\\d+) parça\\. Vektörleme hazırlanıyor…$', 'Text extracted: {0} chunks. Preparing embeddings…'], ['^PDF (\\d+)/(\\d+) okunuyor: (.+)$', 'Reading PDF {0}/{1}: {2}'], ['^PDF metni ([\\d,.]+) karakter sınırını aşıyor; belgeyi bölün\\.$', 'PDF text exceeds {0} characters. Split the document.'], ['^PDF ([\\d,.]+) parça sınırını aşıyor; belgeyi bölün\\.$', 'The PDF exceeds {0} chunks. Split the document.'], ['^PDF incelendi · (\\d+) ilgili parent$', 'PDF searched · {0} relevant parents'], ['^Web araştırması tamamlandı · (\\d+) ilgili parent$', 'Web search complete · {0} relevant parents']]
+
+ASSETS = {
+'preferences.js': r"""(() => {
+    'use strict';
+    const strings = __UI_STRINGS__;
+    const patterns = __UI_PATTERNS__.map(([pattern,template]) => [new RegExp(pattern),template]);
     const get = key => { try { return localStorage.getItem(key); } catch (_) { return null; } };
     const save = (key, value) => { try { localStorage.setItem(key, value); } catch (_) {} };
     const languageInput = document.querySelector('#apple-language');
@@ -285,14 +498,20 @@ ASSETS = {
     const statusText = value => {
         const translated = t(value);
         if (translated !== value || languageInput.value !== 'en') return translated;
+        if (typeof value !== 'string') return value;
+        for (const [pattern,template] of patterns) {
+            const match = value.match(pattern);
+            if (match) return template.replace(/\{(\d+)\}/g, (_,index) => t(match[Number(index)+1]));
+        }
         const end = value.indexOf(': ');
         if (end < 0) return value;
         const label = value.slice(0,end);
         const localized = t(label);
-        return localized === label ? value : localized + value.slice(end).replace(/ sn$/,' s');
+        return localized === label ? value : localized + ': ' + statusText(value.slice(end+2)).replace(/ sn$/,' s');
     };
     const staticLabels = [];
-    const attributes = ['placeholder', 'title', 'aria-label', 'aria-valuetext'];
+    const attributes = ['placeholder', 'title', 'aria-label', 'aria-valuetext', 'alt'];
+    const translatedLabels = new WeakMap();
     const labelsIn = root => {
         const labels = [];
         if (!root) return labels;
@@ -300,22 +519,33 @@ ASSETS = {
         while (walker.nextNode()) {
             const node = walker.currentNode;
             if (node.parentElement?.closest('script, style, textarea, .apple-empty-document')) continue;
-            const value = node.data.trim();
-            if (Object.hasOwn(strings,value)) {
-                const template = node.data;
+            let saved = translatedLabels.get(node);
+            if (!saved || node.data !== saved.rendered) saved = {template:node.data,rendered:node.data};
+            const value = saved.template.trim();
+            if (Object.hasOwn(strings,value) || patterns.some(([pattern]) => pattern.test(value))) {
+                const template = saved.template;
+                translatedLabels.set(node,saved);
                 labels.push(() => {
-                    const next = template.replace(value,t(value));
+                    const next = template.replace(value,statusText(value));
                     if (node.data !== next) node.data = next;
+                    saved.rendered = next;
                 });
             }
         }
-        for (const element of [root,...root.querySelectorAll('[placeholder],[title],[aria-label],[aria-valuetext]')]) {
+        for (const element of [root,...root.querySelectorAll('[placeholder],[title],[aria-label],[aria-valuetext],[alt]')]) {
             for (const attribute of attributes) {
-                const value = element.getAttribute(attribute);
-                if (Object.hasOwn(strings,value)) labels.push(() => {
-                    const next = t(value);
-                    if (element.getAttribute(attribute) !== next) element.setAttribute(attribute,next);
-                });
+                const current = element.getAttribute(attribute);
+                const saved = translatedLabels.get(element) || {};
+                if (!saved[attribute] || current !== saved[attribute].rendered) saved[attribute] = {value:current,rendered:current};
+                const entry = saved[attribute];
+                if (Object.hasOwn(strings,entry.value)) {
+                    translatedLabels.set(element,saved);
+                    labels.push(() => {
+                        const next = t(entry.value);
+                        if (element.getAttribute(attribute) !== next) element.setAttribute(attribute,next);
+                        entry.rendered = next;
+                    });
+                }
             }
         }
         return labels;
@@ -368,7 +598,7 @@ wrap.addEventListener('scroll',()=>{
  followChat=wrap.scrollHeight-wrap.clientHeight-wrap.scrollTop<100;
 },{passive:true});
 const post=(type,body={})=>window.parent.postMessage({isStreamlitMessage:true,type,...body},'*');
-const error=message=>{let n=$('.bridge-error');if(!n){n=document.createElement('div');n.className='bridge-error';n.setAttribute('role','alert');document.body.append(n);}n.textContent=t(message);n.hidden=false;clearTimeout(n.timer);n.timer=setTimeout(()=>n.hidden=true,6500);};
+const error=message=>{let n=$('.bridge-error');if(!n){n=document.createElement('div');n.className='bridge-error';n.setAttribute('role','alert');document.body.append(n);}n.textContent=preferences.statusText(message);n.hidden=false;clearTimeout(n.timer);n.timer=setTimeout(()=>n.hidden=true,6500);};
 const transmit=()=>{flight.sent=Date.now();post('streamlit:setComponentValue',{value:{...flight.value,attempt:flight.attempt++},dataType:'json'});};
 const pump=()=>{if(!ready||flight||!queue.length)return;flight=queue.shift();flight.started=Date.now();flight.attempt=0;transmit();};
 const command=(action,data={},id=uid())=>new Promise((resolve,reject)=>{queue.push({value:{id,action,...data},resolve,reject});pump();});
@@ -413,8 +643,8 @@ const paint=rows=>{
  if(n.dataset.settled!==String(settled))n.dataset.settled=String(settled);
  if(row.role==='assistant')assistantIndex++;
  if(n._row!==row){n._row=row;ui()?.markSources(n);}
- if(n._html!==row.html){const started=performance.now();patchMessage(n.querySelector('.prose'),row.html||'');const elapsed=performance.now()-started;const measure=diagnostics.rendering||(diagnostics.rendering={updates:0,max_patch_ms:0,last_patch_ms:0});measure.updates++;measure.last_patch_ms=elapsed;measure.max_patch_ms=Math.max(measure.max_patch_ms,elapsed);n._html=row.html;changed=true;}
- if(row.image&&!n.querySelector('.message-image')){const img=document.createElement('img');img.className='message-image';img.alt='Gönderilen fotoğraf';img.src=row.image;n.querySelector('.message').prepend(img);changed=true;}}
+ if(n._html!==row.html||n._language!==preferences.language){const started=performance.now();patchMessage(n.querySelector('.prose'),row.html||'');preferences.translate(n.querySelector('.apple-processing-status'));n._language=preferences.language;const elapsed=performance.now()-started;const measure=diagnostics.rendering||(diagnostics.rendering={updates:0,max_patch_ms:0,last_patch_ms:0});measure.updates++;measure.last_patch_ms=elapsed;measure.max_patch_ms=Math.max(measure.max_patch_ms,elapsed);n._html=row.html;changed=true;}
+ if(row.image&&!n.querySelector('.message-image')){const img=document.createElement('img');img.className='message-image';img.alt=t('Gönderilen fotoğraf');img.src=row.image;n.querySelector('.message').prepend(img);changed=true;}}
  if(!rows.length&&!$('.placeholder-content')){wrap.innerHTML=empty;changed=true;}
  if(changed&&followChat&&!followFrame)followFrame=requestAnimationFrame(()=>{
   followFrame=0;
@@ -499,14 +729,15 @@ const render=async data=>{
  document.documentElement.dataset.snapshotReady='true';
  revision=data.revision;
 };
-const requestSync=()=>{if(resyncing){if(pendingSend?.uncertain)pendingSend.recoveryId=syncId;return;}resyncing=true;syncId=uid();if(pendingSend?.uncertain)pendingSend.recoveryId=syncId;command('sync',{},syncId).catch(e=>error(e.message)).finally(()=>{resyncing=false;syncId=null;});};
+const requestSync=()=>{if(resyncing){if(pendingSend?.uncertain)pendingSend.recoveryId=syncId;return;}resyncing=true;syncId=uid();if(pendingSend?.uncertain)pendingSend.recoveryId=syncId;command('sync',{language:preferences.language},syncId).catch(e=>error(e.message)).finally(()=>{resyncing=false;syncId=null;});};
 const drain=async()=>{if(rendering)return;rendering=true;try{while(pendingRender){const data=pendingRender;pendingRender=null;await render(data);}}catch(e){error('Arayüz güncellenemedi: '+e.message);console.error(e);requestSync();}finally{rendering=false;}};
 // [D47] Aynı ekran karesinde biriken paketleri bir kez çiz. Durum farkları
 // aşağıda sırayla birleştirilir; son metin ve kaynak bilgisi kaybolmaz.
 let renderFrame=0;
 const scheduleRender=()=>{if(!renderFrame)renderFrame=requestAnimationFrame(()=>{renderFrame=0;void drain();});};
 addEventListener('research-language-change',()=>{
- if(latest){$('#token-card')._html=undefined;lastIngestion=null;revision=-1;pendingRender=latest;scheduleRender();}
+ if(latest){$('#token-card')._html=undefined;renderedRows=null;runtime=null;lastIngestion=null;revision=-1;pendingRender=latest;scheduleRender();}
+  requestSync();
 });
 const acceptSnapshot=data=>{
  // Önce sıra kontrolü: atlanmış bir delta yeni belge önbelleğini de bozmamalı.
@@ -6563,7 +6794,7 @@ button.gonder-butonu {
                 const el = document.createElement('div');
                 el.className = `apple-toast ${type === 'error' ? 'error' : ''}`;
                 el.innerHTML = `<span class="apple-toast-icon">${type === 'error' ? '!' : '✓'}</span><span class="apple-toast-text"></span>`;
-                $('.apple-toast-text', el).textContent = t(message);
+                $('.apple-toast-text', el).textContent = preferences.statusText(message);
                 stack.appendChild(el);
                 setTimeout(() => {
                     el.classList.add('out');
@@ -6725,9 +6956,9 @@ button.gonder-butonu {
                 if (ui.phase === 'complete' && performance.now() > ui.completeUntil) setUiPhase('ready');
                 putData($('#apple-composer'),'busy',busy && isBusyPhase(ui.phase));
                 putData(button,'appleState',isBusyPhase(ui.phase) ? (ui.phase === 'streaming' ? 'streaming' : 'thinking') : 'ready');
-                if (button.getAttribute('aria-label') !== 'Mesajı gönder') button.setAttribute('aria-label','Mesajı gönder');
+                if (button.getAttribute('aria-label') !== t('Mesajı gönder')) button.setAttribute('aria-label',t('Mesajı gönder'));
                 const stop=$('#apple-stop');
-                if (stop && stop.getAttribute('aria-label') !== 'Yanıtı durdur') stop.setAttribute('aria-label','Yanıtı durdur');
+                if (stop && stop.getAttribute('aria-label') !== t('Yanıtı durdur')) stop.setAttribute('aria-label',t('Yanıtı durdur'));
                 morphShape(ui.phase === 'streaming' ? 'streaming' : isBusyPhase(ui.phase) ? 'thinking' : ui.phase === 'complete' ? 'complete' : 'ready');
             };
             const updateComposerMaterial = () => {
@@ -6744,7 +6975,7 @@ button.gonder-butonu {
                     composer.append(state);
                 }
                 const stateText=isBusyPhase(ui.phase) ? phaseNames[ui.phase] : ui.phase==='error' ? 'Tekrar deneyebilirsiniz' : '';
-                putText(state,stateText);
+                putText(state,t(stateText));
                 putData(state,'visible',Boolean(stateText));
                 // [D41] Ayarlar panelindeki aktif PDF'yi yeni seçilmiş ek sanma.
                 // ui.fileName yalnız bridge'in doğruladığı PDF değişiminden gelir.
@@ -6759,8 +6990,8 @@ button.gonder-butonu {
                     card.hidden=false;
                     putText($('strong',card),ui.fileName);
                     const status=$('.apple-status textarea')?.value || '';
-                    const label=/❌|güncellenemedi/i.test(status) ? 'Güncellenemedi' : /✅ Veritabanı başarıyla/.test(status) ? 'Arama bağlamı güncellendi' : /update ediliyor/i.test(status) ? 'Belge işleniyor…' : 'Belge seçildi';
-                    putText($('small',card),label);
+                    const label=/❌|güncellenemedi|update failed/i.test(status) ? 'Güncellenemedi' : /✅ Veritabanı başarıyla|database updated/i.test(status) ? 'Arama bağlamı güncellendi' : /update ediliyor|processing document/i.test(status) ? 'Belge işleniyor…' : 'Belge seçildi';
+                    putText($('small',card),t(label));
                 }
             };
 
@@ -7149,7 +7380,7 @@ button.gonder-butonu {
                     if(reasons.length){const explanation=document.createElement('p');explanation.className='ai-source-note';explanation.textContent=reasons.map(citationReason).join(' · ');li.append(explanation);}
                     for(const citation of (report.citations || []).filter(c=>(unit.record_ids || []).some(id=>c.record_ids?.includes(id)))){
                         const source=(data.sources || []).find(s=>s.source_id===citation.source_id);if(!source)continue;
-                        const button=document.createElement('button');button.type='button';button.className='ai-pdf-open-passage';button.textContent=`${source.title || 'PDF'} · Sayfa ${citation.page} · ${citation.supports || citation.answer}`;
+                        const button=document.createElement('button');button.type='button';button.className='ai-pdf-open-passage';button.textContent=`${source.title || 'PDF'} · ${t('Sayfa')} ${citation.page} · ${citation.supports || citation.answer}`;
                         button.addEventListener('click',()=>openSources(data,button,{key:citationSourceKey(source),quote:citation.quote,location:citation}));li.append(button);
                     }
                     list.append(li);
@@ -7238,7 +7469,7 @@ button.gonder-butonu {
             const installSentenceCitations = (message,data) => {
                 if(!message || data.phase!=='complete') return;
                 const current=citationRecords.get(message);
-                if(current?.data===data && current.text===citationText(message).text && current.controls.every(control=>message.contains(control))) return;
+                if(current?.data===data && current.language===preferences.language && current.text===citationText(message).text && current.controls.every(control=>message.contains(control))) return;
                 clearSentenceCitations(message);
                 normalizationCache=new Map();normalizationChars=0;
                 try {
@@ -7323,7 +7554,7 @@ button.gonder-butonu {
                         const sentence=sentences.find(sentence=>item && sentence.start<=item.start && sentence.end>item.start);
                         if(!sentence) continue;
                         const oldTitle=link.getAttribute('title'),oldPopup=link.getAttribute('aria-haspopup');
-                        link.classList.add('ai-linked-citation');link.setAttribute('aria-haspopup','dialog');link.title='Kaynak panelinde aç: '+(source.title || source.domain || 'Web');
+                        link.classList.add('ai-linked-citation');link.setAttribute('aria-haspopup','dialog');link.title=t('Kaynak panelinde aç: ')+(source.title || source.domain || 'Web');
                         record.cleanup.push(()=>{link.classList.remove('ai-linked-citation');if(oldTitle===null) link.removeAttribute('title');else link.title=oldTitle;if(oldPopup===null) link.removeAttribute('aria-haspopup');else link.setAttribute('aria-haspopup',oldPopup);});
                         bind(link,block,sentence.start,sentence.end,source);
                     }
@@ -7335,7 +7566,7 @@ button.gonder-butonu {
                         if(!range){anchorDiagnostics.dom_range_missing++;continue;}
                         const button=document.createElement('button');button.type='button';button.className='ai-inline-citation';button.textContent='▤';
                         const state=location.engine==='citation-engine' ? (location.support_verdict==='contradicts'?'Kaynakla uyuşmuyor':location.verified?'Metin/alan desteği doğrulandı':'Alıntı PDF’de bulundu · anlam eşlemesi doğrulanmadı') : 'Kaynaklar';
-                        const label=`${state} · Parent ${source.parent_id}${location.page ? ' · Sayfa '+location.page : ''}`;
+                        const label=`${t(state)} · Parent ${source.parent_id}${location.page ? ' · '+t('Sayfa')+' '+location.page : ''}`;
                         button.dataset.supportState=location.verified?'verified':'located';
                         button.setAttribute('aria-label',label);button.setAttribute('aria-haspopup','dialog');button.title=label;
                         button.dataset.sourceKey=citationSourceKey(source);
@@ -7356,7 +7587,7 @@ button.gonder-butonu {
                     }
                 }
                 installCitationHover(record);
-                record.text=citationText(message).text;
+                record.text=citationText(message).text;record.language=preferences.language;
                 citationRecords.set(message,record);
                 // Son ankraj özeti metin/alıntı içermez; hata artık gözlenebilir.
                 if(window.researchDiagnostics){
@@ -7368,7 +7599,7 @@ button.gonder-butonu {
                 if(panel){
                     let note=panel.querySelector('[data-citation-anchors]');
                     if(!note){note=document.createElement('p');note.className='ai-source-note';note.dataset.citationAnchors='';panel.append(note);}
-                    note.textContent=`Kaynak simgeleri: ${anchorDiagnostics.eligible} uygun kayıt, ${anchorDiagnostics.created} simge. `+Object.entries(anchorDiagnostics).filter(([key,n])=>n && !['received','eligible','anchored','created'].includes(key)).map(([key,n])=>`${key}: ${n}`).join(' · ');
+                    note.textContent=`${t('Kaynak simgeleri')}: ${anchorDiagnostics.eligible} ${t('uygun kayıt')}, ${anchorDiagnostics.created} ${t('simge')}. `+Object.entries(anchorDiagnostics).filter(([key,n])=>n && !['received','eligible','anchored','created'].includes(key)).map(([key,n])=>`${key}: ${n}`).join(' · ');
                 }
                 sourceCoverage.set(data.id,{total:record.units.length,covered:record.units.filter(unit=>unit.sources.size>0).length,anchors:anchorDiagnostics});
                 } finally {normalizationCache=null;normalizationChars=0;}
@@ -7439,11 +7670,11 @@ button.gonder-butonu {
                     const image=new Image();image.src=result.image;await image.decode();
                     if(revision!==pdfRevision || pdfView!==view || !sourceSheet.open)return;
                     canvas.width=result.width;canvas.height=result.height;canvas.getContext('2d').drawImage(image,0,0);
-                    canvas.setAttribute('aria-label',`${view.document.name} · Sayfa ${result.page}`);
+                    canvas.setAttribute('aria-label',`${view.document.name} · ${t('Sayfa')} ${result.page}`);
                     marks.replaceChildren(...result.rects.map(rect=>{const mark=document.createElement('span');Object.assign(mark.style,{left:rect[0]*100+'%',top:rect[1]*100+'%',width:(rect[2]-rect[0])*100+'%',height:(rect[3]-rect[1])*100+'%'});return mark;}));
                     view.page=result.page;view.y=section?.y ?? (result.rects.length ? Math.min(...result.rects.map(rect=>rect[1])) : 0);putText($('.ai-pdf-page-label',viewer),`${result.page} / ${result.pages}`);
                     $('.ai-pdf-prev',viewer).disabled=result.page<=1;$('.ai-pdf-next',viewer).disabled=result.page>=result.pages;
-                    putText(status,result.highlight_kind==='quote' ? 'İlgili alıntı vurgulandı' : result.highlight_kind==='passage' ? 'İlgili PDF pasajı vurgulandı; tam cümle eşleşmesi yok' : quote ? 'Bu atfın kesin konumu doğrulanamadı; yanıltıcı vurgu yapılmadı' : section ? section.title : 'Gerçek PDF sayfası');
+                    putText(status,result.highlight_kind==='quote' ? t('İlgili alıntı vurgulandı') : result.highlight_kind==='passage' ? t('İlgili PDF pasajı vurgulandı; tam cümle eşleşmesi yok') : quote ? t('Bu atfın kesin konumu doğrulanamadı; yanıltıcı vurgu yapılmadı') : section ? section.title : t('Gerçek PDF sayfası'));
                     viewer.dataset.loading='false';viewer.setAttribute('aria-busy','false');$('.ai-pdf-stage',viewer).hidden=false;
                     const scroller=$('.ai-sheet-body',sourceSheet),stage=$('.ai-pdf-stage',viewer),first=marks.firstElementChild;
                     updateDocumentNavigator();
@@ -7452,7 +7683,7 @@ button.gonder-butonu {
                     scroller.scrollTo({top:Math.max(0,target.getBoundingClientRect().top-scroller.getBoundingClientRect().top+scroller.scrollTop+sectionOffset-110),behavior:reducedMotion.matches?'instant':'smooth'});
                 } catch(error) {
                     if(revision!==pdfRevision || pdfView!==view)return;
-                    putText(status,error.message);viewer.dataset.loading='false';viewer.setAttribute('aria-busy','false');
+                    putText(status,preferences.statusText(error.message));viewer.dataset.loading='false';viewer.setAttribute('aria-busy','false');
                 }
             };
             const updateDocumentNavigator=()=>{
@@ -7468,36 +7699,36 @@ button.gonder-butonu {
                 }
                 const position=view.page*2+(view.y || 0);
                 const current=view.section || [...entries].reverse().find(entry=>entry.page*2+entry.y<=position && position<entry.end_page*2+entry.end_y)?.id || entries.find(entry=>entry.page===view.page)?.id;
-                const key=JSON.stringify([current,[...used].sort()]);if(map.dataset.stateKey===key)return;map.dataset.stateKey=key;
+                const key=JSON.stringify([preferences.language,current,[...used].sort()]);if(map.dataset.stateKey===key)return;map.dataset.stateKey=key;
                 for(const button of $$('.ai-section-button',map)){
                     const active=button.dataset.sectionId===current;
                     if(button.getAttribute('aria-current')!==String(active))button.setAttribute('aria-current',String(active));
                     putData(button,'used',used.has(button.dataset.sectionId));
                     const section=entries.find(item=>item.id===button.dataset.sectionId);
-                    const label=`${section.title} · Sayfa ${section.page}${used.has(section.id) ? ' · Yanıtta kullanılan bölüm' : ''}`;
+                    const label=`${section.title} · ${t('Sayfa')} ${section.page}${used.has(section.id) ? ' · '+t('Yanıtta kullanılan bölüm') : ''}`;
                     if(button.getAttribute('aria-label')!==label)button.setAttribute('aria-label',label);
                 }
             };
             const mountDocumentNavigator=(viewer,data)=>{
                 const entries=data.document.outline || [];
                 const map=document.createElement('details');map.className='ai-document-map';map.open=!mobileLayout.matches;
-                const summary=document.createElement('summary');summary.textContent=`Belge haritası · ${entries.length} bölüm`;map.append(summary);
-                const search=document.createElement('input');search.type='search';search.placeholder='Bölüm bul';search.setAttribute('aria-label','Belge bölümlerinde ara');search.hidden=entries.length<9;map.append(search);
-                const nav=document.createElement('nav');nav.setAttribute('aria-label','PDF bölümleri');map.append(nav);
+                const summary=document.createElement('summary');summary.textContent=`${t('Belge haritası')} · ${entries.length} ${preferences.language==='en' && entries.length===1 ? 'section' : t('bölüm')}`;map.append(summary);
+                const search=document.createElement('input');search.type='search';search.placeholder=t('Bölüm bul');search.setAttribute('aria-label',t('Belge bölümlerinde ara'));search.hidden=entries.length<9;map.append(search);
+                const nav=document.createElement('nav');nav.setAttribute('aria-label',t('PDF bölümleri'));map.append(nav);
                 for(const section of entries){
                     const button=document.createElement('button');button.type='button';button.className='ai-section-button';button.dataset.sectionId=section.id;button.style.setProperty('--section-depth',String(Math.max(0,Math.min(2,section.level-1))));
                     const title=document.createElement('span');title.className='ai-section-title';title.textContent=section.title;
                     const meta=document.createElement('span');meta.className='ai-section-meta';
-                    const dot=document.createElement('i');dot.className='ai-section-used';dot.setAttribute('aria-hidden','true');meta.append(dot,document.createTextNode('s. '+section.page));button.append(title,meta);nav.append(button);
+                    const dot=document.createElement('i');dot.className='ai-section-used';dot.setAttribute('aria-hidden','true');meta.append(dot,document.createTextNode(t('s.')+' '+section.page));button.append(title,meta);nav.append(button);
                     button.addEventListener('click',()=>{microFeedback(button);renderPdfPage({page:section.page,section});});
                 }
                 const note=document.createElement('p');note.className='ai-document-map-note';
-                note.textContent=entries.length ? (entries[0].origin==='bookmark' ? 'PDF yer imleri' : 'PDF metninden çıkarılan başlıklar')+' · Mavi nokta: yanıtta kullanılan bölüm.' : 'Bu PDF’de bölüm başlığı bulunamadı. Sayfa oklarıyla gezinebilirsiniz.';map.append(note);
+                note.textContent=entries.length ? t(entries[0].origin==='bookmark' ? 'PDF yer imleri' : 'PDF metninden çıkarılan başlıklar')+' · '+t('Mavi nokta: yanıtta kullanılan bölüm.') : t('Bu PDF’de bölüm başlığı bulunamadı. Sayfa oklarıyla gezinebilirsiniz.');map.append(note);
                 search.addEventListener('input',()=>{
-                    const query=search.value.trim().toLocaleLowerCase('tr');let count=0;
-                    for(const button of $$('.ai-section-button',nav)){button.hidden=!$('.ai-section-title',button).textContent.toLocaleLowerCase('tr').includes(query);if(!button.hidden)count++;}
+                    const query=search.value.trim().toLocaleLowerCase(preferences.language);let count=0;
+                    for(const button of $$('.ai-section-button',nav)){button.hidden=!$('.ai-section-title',button).textContent.toLocaleLowerCase(preferences.language).includes(query);if(!button.hidden)count++;}
                     if(!count)note.textContent=t('Bu aramayla eşleşen bölüm bulunamadı.');
-                    else note.textContent=(entries[0]?.origin==='bookmark' ? 'PDF yer imleri' : 'PDF metninden çıkarılan başlıklar')+' · Mavi nokta: yanıtta kullanılan bölüm.';
+                    else note.textContent=t(entries[0]?.origin==='bookmark' ? 'PDF yer imleri' : 'PDF metninden çıkarılan başlıklar')+' · '+t('Mavi nokta: yanıtta kullanılan bölüm.');
                 });
                 $('.ai-pdf-viewer-head',viewer).after(map);updateDocumentNavigator();
             };
@@ -7509,9 +7740,9 @@ button.gonder-butonu {
                 if(target?.key?.startsWith('web:'))return false;
                 if(!(data.sources || []).some(source=>source.kind==='pdf' && source.role==='cited') && !String(data.id).startsWith('document-'))return false;
                 const body=$('.ai-sheet-body',sourceSheet),viewer=document.createElement('section');
-                viewer.className='ai-pdf-viewer';viewer.setAttribute('aria-label','PDF sayfa görünümü');
+                viewer.className='ai-pdf-viewer';viewer.setAttribute('aria-label',t('PDF sayfa görünümü'));
                 viewer.innerHTML='<header class="ai-pdf-viewer-head"><div><small>PDF</small><strong></strong></div><nav aria-label="PDF sayfaları"><button type="button" class="ai-pdf-prev" aria-label="Önceki sayfa">‹</button><span class="ai-pdf-page-label"></span><button type="button" class="ai-pdf-next" aria-label="Sonraki sayfa">›</button></nav></header><p class="ai-pdf-status" role="status"></p><div class="ai-pdf-stage" hidden><canvas role="img"></canvas><div class="ai-pdf-highlights" aria-hidden="true"></div></div>';
-                $('strong',viewer).textContent=pdfDocument.name;body.prepend(viewer);
+                preferences.translate(viewer);$('strong',viewer).textContent=pdfDocument.name;body.prepend(viewer);
                 pdfView={document:pdfDocument,data,page:1,parent:null,quote:'',section:null};
                 mountDocumentNavigator(viewer,{...data,document:pdfDocument});
                 $('.ai-pdf-prev',viewer).addEventListener('click',()=>renderPdfPage({page:Math.max(1,pdfView.page-1),parent:pdfView.parent,quote:pdfView.quote,context:pdfView.context,spans:pdfView.spans,locationId:pdfView.locationId}));
@@ -7523,7 +7754,7 @@ button.gonder-butonu {
                     for(const section of $$('.ai-source-passage section',card)) {
                         const page=source.segments?.[$$('.ai-source-passage section',card).indexOf(section)]?.page;
                         if(!page)continue;
-                        const open=document.createElement('button');open.type='button';open.className='ai-pdf-open-passage';open.textContent=`Sayfa ${page} →`;
+                        const open=document.createElement('button');open.type='button';open.className='ai-pdf-open-passage';open.textContent=`${t('Sayfa')} ${page} →`;
                         open.addEventListener('click',()=>renderPdfPage({page,parent:source,quote:$('p',section)?.textContent || ''}));section.append(open);
                     }
                 }
@@ -7561,8 +7792,8 @@ button.gonder-butonu {
                 if((event.key==='Enter' || event.key===' ') && event.target.matches?.('#apple-composer-attachment,.apple-topbar-pdf')){event.preventDefault();event.target.click();}
             });
 
-            const openSources = (data, origin, target=null) => {
-                if(sourceSheet?.open && sourceOrigin===origin && sourceSheet.dataset.requestId===String(data.id) && !sourceClosing) {closeSources();return;}
+            const openSources = (data, origin, target=null, refresh=false) => {
+                if(!refresh && sourceSheet?.open && sourceOrigin===origin && sourceSheet.dataset.requestId===String(data.id) && !sourceClosing) {closeSources();return;}
                 sourceClosing=false;
                 if(sourceSheet) delete sourceSheet.dataset.closing;
                 const originBox=liquidRect(origin);
@@ -7575,7 +7806,7 @@ button.gonder-butonu {
                     sourceSheet.addEventListener('cancel',event=>{event.preventDefault();closeSources();});
                     sourceSheet.addEventListener('click',event=>{const rect=sourceSheet.getBoundingClientRect();if(event.target===sourceSheet && (event.clientX<rect.left||event.clientX>rect.right||event.clientY<rect.top||event.clientY>rect.bottom)) closeSources();});
                 }
-                sourceOrigin=origin;
+                sourceOrigin=origin;sourceSheet._data=data;sourceSheet._target=target;
                 sourceSheet.dataset.phone=String(window.matchMedia('(max-width:900px)').matches);
                 sourceSheet.dataset.reducedMotion=String(reducedMotion.matches);
                 const body=$('.ai-sheet-body',sourceSheet);body.replaceChildren();body.scrollTop=0;clearPassageHighlight();
@@ -7647,15 +7878,15 @@ button.gonder-butonu {
                     }
                     return ranges.join(', ');
                 };
-                const prefix=[data.phase==='finalizing' ? '▤ İncelenen kaynaklar · Doğrulama sürüyor' : '▤ Kaynaklar'];
-                if(web) prefix.push('Web araması kullanıldı');
-                else if(webSources.length) prefix.push(`${webSources.length} web kaynağı`);
+                const prefix=[t(data.phase==='finalizing' ? '▤ İncelenen kaynaklar · Doğrulama sürüyor' : '▤ Kaynaklar')];
+                if(web) prefix.push(t('Web araması kullanıldı'));
+                else if(webSources.length) prefix.push(`${webSources.length} ${t('web kaynağı')}`);
                 const separator=parents.size>1 || web || webSources.length ? ' — ' : ' · ';
-                const details=[...parents].map(([id,pages])=>{const source=(data.sources || []).find(source=>citationSourceKey(source)===id);return `${source?.title || 'PDF'} · Parent ${source?.parent_id ?? id}${pages.size ? `${separator}Sayfa ${pageRanges(pages)}` : ''}`;});
+                const details=[...parents].map(([id,pages])=>{const source=(data.sources || []).find(source=>citationSourceKey(source)===id);return `${source?.title || 'PDF'} · Parent ${source?.parent_id ?? id}${pages.size ? `${separator}${t('Sayfa')} ${pageRanges(pages)}` : ''}`;});
                 const full=[...prefix,...details].join(' · ');
                 const limit=window.matchMedia('(max-width:900px)').matches ? 70 : 115;
                 const compact=parents.size>2 || (parents.size>0 && full.length>limit);
-                return {text:compact ? [...prefix,`${parents.size} PDF pasajı`].join(' · ') : full, full};
+                return {text:compact ? [...prefix,`${parents.size} ${t('PDF pasajı')}`].join(' · ') : full, full};
             };
             // [D27] Her yenilemede tüm eski bot satırlarını sorgulamak yerine yalnız değişenleri işle.
             // Pencere boyutu değişirse kaynak etiketleri için gereken satırlar ayrıca işaretlenir.
@@ -7689,7 +7920,8 @@ button.gonder-butonu {
                     const index=Number(row.dataset.assistantIndex);
                     const data=ui.answers.get(index);
                     const message=$('[data-testid="bot"]',row);
-                    if(row._sourcesData===data && row._sourcesHtml===row._html)return;
+                    if(row._sourcesData===data && row._sourcesHtml===row._html && row._sourcesLanguage===preferences.language)return;
+                    row._sourcesLanguage=preferences.language;
                     row._sourcesData=data;row._sourcesHtml=row._html;
                     renderCitationReport(row,data);
                     const summary=data ? sourceSummary(data) : null;
@@ -8001,7 +8233,7 @@ button.gonder-butonu {
             };
             const installRefinements = () => {
                 for(const chip of $$('#apple-composer-attachment,.apple-topbar-pdf')) {
-                    chip.setAttribute('role','button');chip.tabIndex=0;chip.setAttribute('aria-haspopup','dialog');chip.setAttribute('aria-label','PDF belgesini aç');
+                    chip.setAttribute('role','button');chip.tabIndex=0;chip.setAttribute('aria-haspopup','dialog');chip.setAttribute('aria-label',t('PDF belgesini aç'));
                 }
                 window.addEventListener('apple-document-update',event=>{
                     documentUi.lastRaw=typeof event.detail==='string' ? event.detail : JSON.stringify(event.detail);
@@ -8050,7 +8282,7 @@ button.gonder-butonu {
                             card = document.createElement('div');
                             card.className = 'apple-pdf-compact-card';
                             card.innerHTML = `<span class="apple-pdf-icon">PDF</span><span class="apple-pdf-info"><span class="apple-pdf-name"></span><span class="apple-pdf-sub"><span class="apple-pdf-ok">PDF seçildi</span><span>· Veritabanı</span></span></span><button type="button" class="apple-pdf-clear" title="PDF'yi kaldır">×</button>`;
-                            upload.appendChild(card);
+                            upload.appendChild(card);preferences.translate(card);
                             $('.apple-pdf-clear', card)?.addEventListener('click', (e) => {
                                 e.preventDefault(); e.stopPropagation();
                                 const clear = $$('button', upload).find(b => /clear|temiz|kaldır|remove/i.test((b.getAttribute('aria-label') || '') + ' ' + (b.title || '')) && !b.classList.contains('apple-pdf-clear'));
@@ -8128,7 +8360,7 @@ button.gonder-butonu {
                 panel.setAttribute('aria-hidden',String(panel.inert));
                 $$('[data-apple-action="inspector"]').forEach(button => {
                     button.setAttribute('aria-expanded',String(!panel.inert));
-                    button.setAttribute('aria-label',inspectorTargetOpen ? 'Inspector’ı kapat' : 'Inspector’ı aç');
+                    button.setAttribute('aria-label',t(inspectorTargetOpen ? 'Inspector’ı kapat' : 'Inspector’ı aç'));
                     button.setAttribute('aria-controls','apple-inspector-panel');
                 });
             };
@@ -8261,14 +8493,14 @@ button.gonder-butonu {
                         if(photoUi.pending)return;
                         photoClearButton()?.click();
                     });
-                    slot.append(card);
+                    slot.append(card);preferences.translate(card);
                 }
                 if(card.hidden!==!photoUi.file)card.hidden=!photoUi.file;
                 if(!photoUi.file)return;
                 const picture=$('img',card);
                 if(picture.getAttribute('src')!==photoUi.url)picture.src=photoUi.url;
                 putText($('strong',card),photoUi.file.name);
-                putText($('small',card),t(photoUi.error || (photoUi.pending ? 'Fotoğraf yükleniyor…' : 'Mesajla birlikte gönderilecek')));
+                putText($('small',card),preferences.statusText(photoUi.error || (photoUi.pending ? 'Fotoğraf yükleniyor…' : 'Mesajla birlikte gönderilecek')));
                 if($('button',card).disabled!==photoUi.pending)$('button',card).disabled=photoUi.pending;
                 putData(card,'ready',photoUi.ready);
                 putData(card,'error',Boolean(photoUi.error));
@@ -8341,6 +8573,7 @@ button.gonder-butonu {
                 if(!attachmentMenu)return;
                 if(attachmentMenu.matches(':popover-open'))attachmentMenu.hidePopover();
                 attachmentMenu.hidden=true;
+                preferences.translate(attachmentMenu);
                 const plus=$('.composer-plus button,button.composer-plus');
                 plus?.setAttribute('aria-expanded','false');
                 if(restoreFocus)plus?.focus({preventScroll:true});
@@ -8376,6 +8609,7 @@ button.gonder-butonu {
                     });
                     document.body.append(attachmentMenu);
                 }
+                preferences.translate(attachmentMenu);
                 const plus=$('.composer-plus button,button.composer-plus');
                 plus?.setAttribute('aria-haspopup','menu');plus?.setAttribute('aria-controls',attachmentMenu.id);plus?.setAttribute('aria-expanded','true');
                 attachmentMenu.hidden=false;
@@ -8469,7 +8703,7 @@ button.gonder-butonu {
                 $$('.composer-plus button, button.composer-plus').forEach(btn => {
                     if (btn.dataset.bound) return;
                     btn.dataset.bound='1';
-                    btn.setAttribute('aria-label','Fotoğraf veya PDF ekle');
+                    btn.setAttribute('aria-label',t('Fotoğraf veya PDF ekle'));
                     btn.setAttribute('aria-haspopup','menu');
                     btn.setAttribute('aria-expanded','false');
                     btn.addEventListener('click', openAttachmentMenu);
@@ -8529,7 +8763,7 @@ button.gonder-butonu {
                 if (!status || status.dataset.appleThinkScrollDone === '1') return;
 
                 const title = $('strong', status)?.textContent?.trim() || '';
-                if (!/GPT\\s*düşünüyor/i.test(title)) return;
+                if (!/GPT\\s*düşünüyor|^Thinking$/i.test(title)) return;
 
                 status.dataset.appleThinkScrollDone = '1';
                 const scroller=findChatScroller(status);
@@ -8567,8 +8801,8 @@ button.gonder-butonu {
                 const value = status.value || '';
                 if (value === lastStatusValue) return;
                 if (lastStatusValue !== null) {
-                    if (/❌|hata|error|güncellenemedi/i.test(value)) toast('PDF güncellenirken hata oluştu', 'error');
-                    else if (/✅ Veritabanı başarıyla güncellendi!/.test(value)) toast('Veritabanı başarıyla güncellendi');
+                    if (/❌|hata|error|güncellenemedi|update failed/i.test(value)) toast('PDF güncellenirken hata oluştu', 'error');
+                    else if (/✅ Veritabanı başarıyla güncellendi!|database updated/i.test(value)) toast('Veritabanı başarıyla güncellendi');
                 }
                 lastStatusValue = value;
             };
@@ -8666,7 +8900,7 @@ button.gonder-butonu {
                     modelPopover.id = 'apple-model-popover';
                     modelPopover.setAttribute('popover','manual');
                     modelPopover.setAttribute('role','menu');
-                    modelPopover.setAttribute('aria-label','Model seçimi');
+                    modelPopover.setAttribute('aria-label',t('Model seçimi'));
                     const heading = document.createElement('div');
                     heading.className = 'apple-model-menu-title';
                     heading.textContent = 'Model';
@@ -8863,6 +9097,9 @@ button.gonder-butonu {
             document.addEventListener('change', scheduleRefresh);
             window.addEventListener('research-language-change', () => {
                 ui.telemetryKey = '';
+                for(const root of [attachmentMenu,$('#apple-photo-preview'),$('.apple-pdf-compact-card')]) preferences.translate(root);
+                for(const [selector,label] of [['.composer-plus','Fotoğraf veya PDF ekle'],['.apple-topbar-pdf','PDF belgesini aç'],['#apple-composer-attachment','PDF belgesini aç'],['#apple-model-popover','Model seçimi']]) $(selector)?.setAttribute('aria-label',t(label));
+                if(sourceSheet?.open) openSources(sourceSheet._data,sourceOrigin,sourceSheet._target,true);
                 setUiPhase(ui.phase);
                 for(const row of $$('#apple-chat .bot-row')) {
                     if(ui.answers.has(Number(row.dataset.assistantIndex))) sourceDirtyRows.add(row);
@@ -8900,7 +9137,7 @@ button.gonder-butonu {
                 if (chatColumn) chatColumn.inert = open;
                 $$('[data-apple-action="inspector"]').forEach(button => {
                     button.setAttribute('aria-expanded', String(open));
-                    button.setAttribute('aria-label', open ? 'Ayarları kapat' : 'Ayarları aç');
+                    button.setAttribute('aria-label', t(open ? 'Ayarları kapat' : 'Ayarları aç'));
                 });
             };
             const syncMobileLayout = () => {
@@ -8951,15 +9188,38 @@ button.gonder-butonu {
 """
 }
 
-def startup_screen(shared, elapsed):
+ASSETS['preferences.js'] = (ASSETS['preferences.js']
+    .replace('__UI_STRINGS__', json.dumps(UI_STRINGS, ensure_ascii=False))
+    .replace('__UI_PATTERNS__', json.dumps(UI_PATTERNS, ensure_ascii=False)))
+
+
+def translate_ui(value, language="tr"):
+    """Translate application labels, preserving document and user content."""
+    if language != "en" or not isinstance(value, str):
+        return value
+    if value in UI_STRINGS:
+        return UI_STRINGS[value]
+    for pattern, template in UI_PATTERNS:
+        match = re.fullmatch(pattern, value)
+        if match:
+            return template.format(*(UI_STRINGS.get(part, part) for part in match.groups()))
+    label, separator, detail = value.partition(": ")
+    if separator and label in UI_STRINGS:
+        return UI_STRINGS[label] + separator + translate_ui(detail, language)
+    return value
+
+
+def startup_screen(shared, elapsed, language="tr"):
     """İlk açılış görünümü: gerçek sunucu aşaması, süre ve batch sonuçları."""
     from html import escape
+    def t(value):
+        return translate_ui(value, language)
     ingestion = shared.get("ingestion") or {}
     profile = shared.get("startup_profile") or {}
     model = shared.get("model_loading") or {}
     stage = ingestion.get("stage", "received")
     rebuilding = bool(profile.get("reindexed"))
-    name = ingestion.get("name") or shared.get("active_name") or "Ortak PDF"
+    name = ingestion.get("name") or shared.get("active_name") or t("Ortak PDF")
     pages = (ingestion.get("document") or {}).get("pages") or ingestion.get("pages")
     total = max(0, int(ingestion.get("total") or 0))
     done = min(total, max(0, int(ingestion.get("done") or 0)))
@@ -8977,17 +9237,19 @@ def startup_screen(shared, elapsed):
         heading = "Vektör modeli hazırlanıyor"
     else:
         heading = labels.get(stage, "Belge hazırlanıyor")
-    number = lambda value: f"{value:,}".replace(",", ".")
-    seconds = f"{max(0, elapsed):.1f}".replace(".", ",")
+    number = lambda value: f"{value:,}" if language == "en" else f"{value:,}".replace(",", ".")
+    seconds = f"{max(0, elapsed):.1f}"
+    if language != "en":
+        seconds = seconds.replace(".", ",")
     subtitle = ("Bu belge ilk kez hazırlanıyor. İşlem bittiğinde sohbet otomatik açılacak."
                 if rebuilding else "Belgeniz ve arama motoru hazırlanıyor. Sohbet otomatik açılacak.")
-    page_label = f"{pages} sayfa" if pages else "PDF belgesi"
+    page_label = f"{pages} {t('sayfa')}" if pages else t("PDF belgesi")
     if measured:
-        progress = (f'<div class="pdf-start-count"><strong>{number(done)}</strong><span>/ {number(total)} parça tamamlandı</span></div>'
-                    f'<progress aria-label="Tamamlanan PDF vektörleri" max="{total}" value="{done}"></progress>')
+        progress = (f'<div class="pdf-start-count"><strong>{number(done)}</strong><span>/ {number(total)} {t("parça tamamlandı")}</span></div>'
+                    f'<progress aria-label="{t("Tamamlanan PDF vektörleri")}" max="{total}" value="{done}"></progress>')
         note = "Sayaç, tamamlanan hesaplamalarla güncellenir."
     else:
-        progress = '<div class="pdf-start-working"><span></span> İşlem devam ediyor</div>'
+        progress = f'<div class="pdf-start-working"><span></span> {t("İşlem devam ediyor")}</div>'
         note = "Belge ve model hazır olduğunda buradan devam edeceksiniz."
     # Aşamalar saatten tahmin edilmez. Hazır indeks okuma yolu vektör hesabı gibi gösterilmez.
     steps = []
@@ -8997,21 +9259,21 @@ def startup_screen(shared, elapsed):
         for index, label in enumerate(("PDF okuma", "Vektörleme", "Kaynaklar", "Kaydetme")):
             state = "done" if index < order else "current" if index == order else "waiting"
             marker = "✓" if state == "done" else str(index + 1)
-            steps.append(f'<li class="{state}"><b aria-hidden="true">{marker}</b><span>{label}</span></li>')
+            steps.append(f'<li class="{state}"><b aria-hidden="true">{marker}</b><span>{t(label)}</span></li>')
     model_label = "Arama modeli hazır" if model.get("ready") else (model.get("message") or "Arama modeli hazırlanıyor")
     model_state = "ready" if model.get("ready") else "pending"
     message = ingestion.get("message") or shared.get("status") or "Belge kontrol ediliyor…"
-    return STARTUP_STYLE + f'''<section class="pdf-start" aria-label="PDF hazırlığı" aria-busy="true">
-<div class="pdf-start-brand"><span>A</span> AKILLI ASİSTAN</div>
-<h1>Belgeniz hazırlanıyor<span>.</span></h1><p class="pdf-start-intro">{escape(subtitle)}</p>
+    return STARTUP_STYLE + f'''<section class="pdf-start" aria-label="{t('PDF hazırlığı')}" aria-busy="true">
+<div class="pdf-start-brand"><span>A</span> {t('AKILLI ASİSTAN')}</div>
+<h1>{t('Belgeniz hazırlanıyor')}<span>.</span></h1><p class="pdf-start-intro">{escape(t(subtitle))}</p>
 <div class="pdf-start-panel"><div class="pdf-start-file"><div class="pdf-start-icon" aria-hidden="true">PDF</div>
 <div class="pdf-start-filename"><strong title="{escape(name, quote=True)}">{escape(name)}</strong><span>{escape(page_label)}</span></div>
-<div class="pdf-start-time"><strong>{seconds}<small> sn</small></strong><span>geçen süre</span></div></div>
-<div class="pdf-start-detail" role="status" aria-live="polite"><span class="pdf-start-eyebrow">{ 'İLK HAZIRLIK' if rebuilding else 'AÇILIŞ' }</span>
-<h2>{escape(heading)}</h2>{progress}<p class="pdf-start-message">{escape(message)}</p></div>
+<div class="pdf-start-time"><strong>{seconds}<small> {'s' if language == 'en' else 'sn'}</small></strong><span>{t('geçen süre')}</span></div></div>
+<div class="pdf-start-detail" role="status" aria-live="polite"><span class="pdf-start-eyebrow">{t('İLK HAZIRLIK' if rebuilding else 'AÇILIŞ')}</span>
+<h2>{escape(t(heading))}</h2>{progress}<p class="pdf-start-message">{escape(t(message))}</p></div>
 { '<ol class="pdf-start-steps">' + ''.join(steps) + '</ol>' if steps else '' }
-<div class="pdf-start-model" data-state="{model_state}"><i aria-hidden="true"></i><span>{escape(model_label)}</span></div></div>
-<p class="pdf-start-note">{note}</p></section>'''
+<div class="pdf-start-model" data-state="{model_state}"><i aria-hidden="true"></i><span>{escape(t(model_label))}</span></div></div>
+<p class="pdf-start-note">{t(note)}</p></section>'''
 
 
 STARTUP_STYLE = '''<style>
