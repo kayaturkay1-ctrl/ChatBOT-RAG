@@ -43,7 +43,6 @@ import json
 import faiss
 import pymupdf as fitz
 from openai import OpenAI
-import pickle
 import time
 import uuid
 import re
@@ -141,15 +140,6 @@ pdf_dosyasi = ""
 # YENİ EKLENDİ - Kaynak notunda gösterilecek aktif PDF dosya adı
 aktif_pdf_adi = ""
 
-index_dosyasi = ""
-metin_dosyasi = ""
-
-#E5 MODELİ Çağırıyorum
-
-# ==========================================
-# 2 ve 3. KAYIT KONTROLÜ VE FAISS
-# ==========================================
-
 def ui_image_validate(path):
     from PIL import Image
     import warnings
@@ -198,24 +188,21 @@ def ui_image_manifest(path):
     return json.dumps(data, ensure_ascii=False)
 
 
-# [D13] API formatına uygun görsel mesajı üretir. Aynı dosyanın doğrulama/Base64 işi
+# [D13] Responses API için görsel mesajı üretir. Aynı dosyanın doğrulama/Base64 işi
 # oturuma ait, boyut sınırı olan önbellekten karşılanır; başka kullanıcının fotoğrafı paylaşılmaz.
-def ui_image_content(text, paths, responses=False):
+def ui_image_content(text, paths):
     if not paths:
         return text
-    content = [{"type": "input_text" if responses else "text", "text": text or "Fotoğrafı incele."}]
+    content = [{"type": "input_text", "text": text or "Fotoğrafı incele."}]
     cache = globals().get("_image_cache")
     for path in paths:
         url = (cache or ImagePayloadCache(max_bytes=0)).get(path)
-        content.append(
-            {"type": "input_image", "image_url": url, "detail": "auto"} if responses
-            else {"type": "image_url", "image_url": {"url": url, "detail": "auto"}}
-        )
+        content.append({"type": "input_image", "image_url": url, "detail": "auto"})
     return content
 
 
-def ui_image_messages(history, text, paths, responses=False):
-    current = ui_image_content(text, paths, responses)
+def ui_image_messages(history, text, paths):
+    current = ui_image_content(text, paths)
     budget = 30 * 1024 * 1024 - sum(os.path.getsize(path) for path in paths)
     output = []
     has_images = bool(paths)
@@ -230,7 +217,7 @@ def ui_image_messages(history, text, paths, responses=False):
             else:
                 message["content"] += "\n[Bu eski fotoğraf artık görsel girişte yok; ayrıntısı gerekirse kullanıcıdan yeniden eklemesini iste.]"
         if kept:
-            message["content"] = ui_image_content(message["content"], kept, responses)
+            message["content"] = ui_image_content(message["content"], kept)
             has_images = True
         output.append(message)
     return list(reversed(output)), current, has_images
@@ -456,7 +443,7 @@ hafiza_ozet_maliyeti = 0.0
 son_rag_parent_sayisi = 0
 son_stream_durumu = ""
 
-# --- GRADİO MESAJ OBJELERİNİ TEMİZ METNE ÇEVİRME ---
+# --- SOHBET MESAJLARINI TEMİZ METNE ÇEVİRME ---
 def metin_ayikla(icerik_ham):
     if isinstance(icerik_ham, str):
         return icerik_ham
@@ -940,7 +927,7 @@ KULLANICI SORUSU:
         if not gelismis_hafiza:
             hafiza_ozetlerini_hazirla(history, telemetri)
         if isinstance(history[0], dict):
-            # Gradio 4+ / 5 sözlük yapısı
+            # Session geçmişi rol/içerik sözlükleri olarak tutar.
             ham_gecmis = history[-10:]
             for m in ham_gecmis:
                 if telemetri.get("_cancel") is not None and telemetri["_cancel"].is_set():
@@ -957,23 +944,8 @@ KULLANICI SORUSU:
                     if rol == "user":
                         gecmis_mesajlar[-1]["_image_paths"] = ui_image_paths(m.get("content", ""))
 
-        elif isinstance(history[0], (list, tuple)):
-            # Gradio 3 ve öncesi tuple/list yapısı
-            for user_text, bot_text in history[-5:]:
-                if telemetri.get("_cancel") is not None and telemetri["_cancel"].is_set():
-                    raise RuntimeAkisHatasi("cancelled", "Yanıt durduruldu.")
-                if user_text:
-                    gecmis_mesajlar.append({"role": "user", "content": metin_ayikla(user_text)})
-                if bot_text:
-                    bot_icerik = metin_ayikla(bot_text)
-                    # Asistanın uzun cevabını özetle (Gelişmiş hafıza kapalıysa özetler, açıksa ham iletir)
-                    if not gelismis_hafiza and len(bot_icerik) > 80:
-                        bot_icerik = ana_fikir_cikar(bot_icerik)
-                    gecmis_mesajlar.append({"role": "assistant", "content": bot_icerik})
-
-#Model Seçme
     gecmis_mesajlar, guncel_icerik, gorsel_var = ui_image_messages(
-        gecmis_mesajlar, user_promt, fotograflar, responses=True
+        gecmis_mesajlar, user_promt, fotograflar
     )
     gorsel_talimati = (
         "Kullanıcının eklediği fotoğraflar da bu konuşmanın birincil bağlamıdır. "
@@ -1022,7 +994,7 @@ KULLANICI SORUSU:
         "mesajlar": ui_image_log(input_listesi)
     }, ensure_ascii=False, indent=2)
 
-    # YENİ EKLENDİ - GPT-5.6 Luna gerçek Responses API streaming
+    # Seçilen Luna modeliyle Responses API streaming.
     def luna_stream():
         global son_stream_durumu
 
@@ -1211,7 +1183,7 @@ KULLANICI SORUSU:
     return luna_stream()
 
 # ==========================================
-# GRADIO ARAYÜZÜ
+# PDF İNDEKSİNİ GÜNCELLEME
 # ==========================================
 
 def pdf_guncelle(yeni_pdf):
@@ -1226,7 +1198,7 @@ def pdf_guncelle(yeni_pdf):
     global aktif_pdf_adi
     global pdf_parent_kaynaklari
 
-    # YENİ EKLENDİ - Gradio'dan yüklenen PDF kaynak adı olarak takip edilir
+    # Yüklenen PDF kaynak adı olarak takip edilir.
     try:
         yeni_pdf_adi = os.path.basename(str(yeni_pdf).replace("\\", "/"))
 
@@ -1275,19 +1247,7 @@ def pdf_guncelle(yeni_pdf):
         yield adim_metni
         time.sleep(float(os.getenv("PDF_STATUS_DELAY","0")))
     
-        # Streamlit tek atomik DocumentStore arşivi kullanır.
-        # [D08] Streamlit zaten tek atomik arşiv kaydeder; aynı FAISS ve metin verisini
-        # geçici index/pickle dosyalarına ikinci kez yazma. Eski bağımsız çağrılar desteklenir.
-        if not globals().get("_managed_store", False):
-            faiss.write_index(yeni_arama_motoru, index_dosyasi)
-            with open(metin_dosyasi, "wb") as f:
-                pickle.dump({
-                    "child_parcalar": yeni_child_parcalar,
-                    "child_to_parent_map": yeni_child_to_parent_map,
-                    "parent_hash_map": yeni_parent_hash_map,
-                    "pdf_parent_kaynaklari": yeni_pdf_kaynaklari
-                }, f)
-        
+        # Kalıcı kayıt, SharedKnowledgeBase tarafından atomik DocumentStore arşivine yapılır.
         arama_motoru = yeni_arama_motoru
         child_parcalar = yeni_child_parcalar
         child_to_parent_map = yeni_child_to_parent_map
@@ -2020,7 +1980,6 @@ from markdown_it.rules_inline.state_inline import StateInline
 from html.parser import HTMLParser
 from PIL import Image
 from contextlib import nullcontext
-import importlib.util
 import engine
 
 PDF_LOCK = CITATION_PDF_LOCK
@@ -2944,8 +2903,6 @@ def namespace(folder, key, embedding=None):
         son_rag_parent_sayisi=0,
         arama_motoru=engine.faiss.IndexFlatIP(encoder.get_sentence_embedding_dimension()),
         index_dosyasi=str(folder / "database.index"),
-        metin_dosyasi=str(folder / "database.pkl"),
-        _managed_store=True,
         print=lambda *args, **kwargs: None,
     )
     return bind_core(ns)
@@ -4118,7 +4075,7 @@ class Session:
         if saved is None:
             raise ValueError("Bu cevabın yeniden kontrol girdisi artık bellekte değil.")
         from dataclasses import replace
-        from evidence_citations import ClaimAnnotation, EvidenceScope
+        from evidence_citations import ClaimAnnotation
         settings = command.get("annotations") or saved["input"].get("settings") or {"sources":{}, "annotations":{}}
         if not isinstance(settings, dict) or set(settings)-{"sources","annotations"} or len(json.dumps(settings)) > 128000:
             raise ValueError("Geçersiz veya fazla büyük anotasyon girdisi.")
@@ -4353,7 +4310,7 @@ class Session:
         self.touch()
 
     def _on_shared_pdf_activated(self):
-        # Gradio sürümündeki davranış: PDF'yi değiştiren kişinin chat'i temizlenir;
+        # PDF'yi değiştiren kişinin chat'i temizlenir;
         # diğer kullanıcıların chat/history state'i aynen kalır.
         with self.lock:
             if not self.closed:
