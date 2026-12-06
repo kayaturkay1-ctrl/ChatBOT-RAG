@@ -10,4 +10,4 @@ numpy>=2.0,<3
 Pillow>=11,<13
 bleach>=6,<7
 markdown-it-py>=4,<5
--r requirements-citations.txt
+
