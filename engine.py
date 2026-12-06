@@ -7,26 +7,6 @@
 import sys as _citation_sys
 from pathlib import Path as _CitationPath
 
-_CITATION_REQUIRED = "0.7.6"
-_citation_root = _CitationPath(__file__).resolve().parent
-_citation_wheel_name = f"evidence_citations-{_CITATION_REQUIRED}-py3-none-any.whl"
-for _wheel_dir in (_citation_root, _citation_root / "vendor"):
-    _citation_wheel = _wheel_dir / _citation_wheel_name
-    if _citation_wheel.is_file():
-        _citation_sys.path.insert(0, str(_citation_wheel))
-        break
-
-try:
-    import evidence_citations as _citation_package
-except ModuleNotFoundError as exc:
-    if exc.name != "evidence_citations":
-        raise
-    raise RuntimeError("Citation Engine wheel dosyasını RAG projesinin klasörüne koyun.") from exc
-CITATION_LIBRARY_VERSION = _citation_package.__version__
-if CITATION_LIBRARY_VERSION != _CITATION_REQUIRED:
-    raise RuntimeError(
-        f"Citation sürümü uyuşmuyor: beklenen {_CITATION_REQUIRED}, yüklenen {CITATION_LIBRARY_VERSION}. "
-        f"Yüklenen dosya: {_citation_package.__file__}")
 
 import frontend as _citation_frontend
 if getattr(_citation_frontend, "CITATION_UI_SCHEMA_VERSION", None) != 3:
